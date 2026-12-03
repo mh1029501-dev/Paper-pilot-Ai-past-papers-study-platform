@@ -5,37 +5,22 @@ import { usePathname } from 'next/navigation';
 import {
   GraduationCap,
   LayoutDashboard,
-  Layers,
-  BookOpen,
   Video,
   Bot,
   Sparkles,
   FileText,
-  Award,
-  Calendar,
-  TrendingUp,
   Target,
-  BookMarked,
-  Settings,
   LogOut,
-  Shield,
   X,
 } from 'lucide-react';
 
-const studentNav = [
+const navItems = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
-  { name: 'My Classes', href: '/classes', icon: Layers },
-  { name: 'Subjects', href: '/subjects', icon: BookOpen },
   { name: 'Recorded Lectures', href: '/lectures', icon: Video },
   { name: 'AI Study Assistant', href: '/assistant', icon: Bot },
   { name: 'AI Quiz Generator', href: '/quiz', icon: Sparkles },
-  { name: 'Past Papers', href: '/past-papers', icon: FileText },
-  { name: 'Mock Tests', href: '/mock-tests', icon: Award },
-  { name: 'Study Planner', href: '/planner', icon: Calendar },
-  { name: 'My Performance', href: '/performance', icon: TrendingUp },
-  { name: 'Weakness Analysis', href: '/weakness', icon: Target },
-  { name: 'Notes', href: '/notes', icon: BookMarked },
-  { name: 'Settings', href: '/settings', icon: Settings },
+  { name: 'Past Paper Analysis', href: '/past-papers', icon: FileText },
+  { name: 'Weakness Detection', href: '/weakness', icon: Target },
 ];
 
 export default function Sidebar({ mobileOpen, setMobileOpen }) {
@@ -56,37 +41,41 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
             <span className="font-bold text-slate-900 text-base block leading-tight">
               PaperPilot AI
             </span>
-            <span className="text-[11px] text-slate-500">Student Portal</span>
+            <span className="text-[11px] text-indigo-600 font-medium">
+              Class 9th – 12th
+            </span>
           </div>
         </Link>
         <button
           onClick={() => setMobileOpen(false)}
           className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+          aria-label="Close sidebar"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      <nav className="flex-1 p-3.5 space-y-1 overflow-y-auto">
-        {studentNav.map((item) => {
+      <nav className="flex-1 p-4 space-y-1.5 overflow-y-auto">
+        <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+          7th Sem Core Modules
+        </p>
+        {navItems.map((item) => {
           const Icon = item.icon;
-          const isActive =
-            pathname === item.href ||
-            (item.href !== '/dashboard' && pathname.startsWith(item.href + '/'));
+          const isActive = pathname === item.href;
           return (
             <Link
               key={item.href}
               href={item.href}
               onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                 isActive
-                  ? 'bg-indigo-50 text-indigo-700'
+                  ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
               <Icon
                 className={`w-4 h-4 ${
-                  isActive ? 'text-indigo-600' : 'text-slate-400'
+                  isActive ? 'text-white' : 'text-slate-400'
                 }`}
               />
               {item.name}
@@ -95,15 +84,16 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
         })}
       </nav>
 
-      <div className="p-3.5 border-t border-slate-100 space-y-1.5">
-        <Link
-          href="/admin"
-          onClick={() => setMobileOpen(false)}
-          className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition-colors"
-        >
-          <Shield className="w-4 h-4 text-indigo-400" />
-          Switch to Admin Panel
-        </Link>
+      <div className="p-4 border-t border-slate-100 space-y-2.5">
+        <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+          <p className="text-[11px] font-bold text-slate-800">
+            FYP-1: 5 Features Active
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+            8th Sem Roadmap: Study Planner, Mock Tests, Notes &amp; Analytics.
+          </p>
+        </div>
+
         <Link
           href="/login"
           onClick={() => setMobileOpen(false)}

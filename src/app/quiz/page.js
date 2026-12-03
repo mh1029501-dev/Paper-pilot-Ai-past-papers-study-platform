@@ -1,234 +1,244 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
   Sparkles,
+  Clock,
   Check,
   X,
   RotateCcw,
   ArrowRight,
+  ArrowLeft,
   Target,
 } from 'lucide-react';
-
-const questionBank = {
-  'Operating Systems': [
-    {
-      id: 'os-1',
-      subject: 'Operating Systems',
-      topic: 'Deadlocks',
-      question:
-        'Which of the following is NOT one of the four Coffman conditions required for a deadlock?',
-      options: [
-        'Mutual Exclusion',
-        'Preemption',
-        'Hold and Wait',
-        'Circular Wait',
-      ],
-      correctIndex: 1,
-      pastPaperRef: 'Fall 2023 Past Paper',
-      explanation:
-        'Deadlock requires No Preemption, meaning resources cannot be forcibly taken away. Preemption prevents deadlock.',
-    },
-    {
-      id: 'os-2',
-      subject: 'Operating Systems',
-      topic: 'CPU Scheduling',
-      question:
-        'Which CPU scheduling algorithm gives the minimum average waiting time for a given set of processes?',
-      options: [
-        'First Come First Serve (FCFS)',
-        'Round Robin (RR)',
-        'Shortest Job First (SJF)',
-        'Priority Scheduling',
-      ],
-      correctIndex: 2,
-      pastPaperRef: 'Spring 2024 Past Paper',
-      explanation:
-        'SJF (and its preemptive variant SRTF) is provably optimal for minimizing average waiting time.',
-    },
-    {
-      id: 'os-3',
-      subject: 'Operating Systems',
-      topic: 'Memory Management',
-      question:
-        'Belady Anomaly occurs in which page replacement algorithm?',
-      options: ['LRU', 'Optimal', 'FIFO', 'LFU'],
-      correctIndex: 2,
-      pastPaperRef: 'Fall 2022 Past Paper',
-      explanation:
-        'In FIFO page replacement, adding more memory frames can unexpectedly cause more page faults.',
-    },
-  ],
-  'Database Systems': [
-    {
-      id: 'db-1',
-      subject: 'Database Systems',
-      topic: 'Normalization',
-      question:
-        'A relation is in Second Normal Form (2NF) if it is in 1NF and has no:',
-      options: [
-        'Transitive dependency',
-        'Partial dependency',
-        'Multivalued dependency',
-        'Join dependency',
-      ],
-      correctIndex: 1,
-      pastPaperRef: 'Spring 2024 Past Paper',
-      explanation:
-        '2NF removes partial dependencies where a non-prime attribute depends on part of a composite candidate key.',
-    },
-    {
-      id: 'db-2',
-      subject: 'Database Systems',
-      topic: 'Indexing & B+ Trees',
-      question:
-        'In a B+ Tree, actual data pointers or records are stored only in:',
-      options: [
-        'Root node',
-        'Internal nodes',
-        'Leaf nodes',
-        'Both internal and leaf nodes',
-      ],
-      correctIndex: 2,
-      pastPaperRef: 'Fall 2023 Past Paper',
-      explanation:
-        'B+ Trees keep all data pointers exclusively in linked leaf nodes for fast range scans.',
-    },
-    {
-      id: 'db-3',
-      subject: 'Database Systems',
-      topic: 'Transactions',
-      question:
-        'Which ACID property ensures that a transaction is treated as a single indivisible unit of work?',
-      options: ['Consistency', 'Isolation', 'Atomicity', 'Durability'],
-      correctIndex: 2,
-      pastPaperRef: 'Fall 2021 Past Paper',
-      explanation:
-        'Atomicity guarantees all-or-nothing execution for database transactions.',
-    },
-  ],
-  'Data Structures': [
-    {
-      id: 'ds-1',
-      subject: 'Data Structures',
-      topic: 'Trees',
-      question:
-        'What is the worst-case time complexity of searching in a balanced AVL Tree with n nodes?',
-      options: ['O(1)', 'O(log n)', 'O(n)', 'O(n log n)'],
-      correctIndex: 1,
-      pastPaperRef: 'Spring 2023 Past Paper',
-      explanation:
-        'AVL trees keep height logarithmic via rotations, guaranteeing O(log n) search time.',
-    },
-    {
-      id: 'ds-2',
-      subject: 'Data Structures',
-      topic: 'Graphs',
-      question:
-        'Which data structure is primarily used to implement Breadth-First Search (BFS)?',
-      options: ['Stack', 'Queue', 'Priority Queue', 'Hash Table'],
-      correctIndex: 1,
-      pastPaperRef: 'Fall 2024 Past Paper',
-      explanation:
-        'BFS explores graph neighbors level by level using a FIFO Queue.',
-    },
-    {
-      id: 'ds-3',
-      subject: 'Data Structures',
-      topic: 'Sorting',
-      question:
-        'Which sorting algorithm has O(n log n) worst-case time complexity?',
-      options: ['Quick Sort', 'Insertion Sort', 'Merge Sort', 'Bubble Sort'],
-      correctIndex: 2,
-      pastPaperRef: 'Fall 2022 Past Paper',
-      explanation:
-        'Merge Sort guarantees O(n log n) in best, average, and worst cases.',
-    },
-  ],
-};
+import {
+  CLASSES_LIST,
+  EDUCATION_BOARDS,
+  SUBJECTS_BY_CLASS,
+  CHAPTERS_BY_SUBJECT,
+  QUIZ_QUESTIONS_DATA,
+} from '../../data/mockdata';
+import { Card, Badge } from '../../components/ui/uikit';
 
 export default function QuizGeneratorPage() {
-  const [subject, setSubject] = useState('Operating Systems');
+  const [classId, setClassId] = useState('9th');
+  const [board, setBoard] = useState('FBISE');
+  const [subject, setSubject] = useState('Physics');
+  const [chapter, setChapter] = useState('All Chapters');
+  const [topic, setTopic] = useState('');
   const [difficulty, setDifficulty] = useState('Medium');
-  const [focusPastPapers, setFocusPastPapers] = useState(true);
-  const [step, setStep] = useState('config');
+  const [questionCount, setQuestionCount] = useState(5);
+  const [questionType, setQuestionType] = useState('Mixed Quiz');
 
+  const [step, setStep] = useState('config');
   const [questions, setQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [answers, setAnswers] = useState({});
+  const [secondsLeft, setSecondsLeft] = useState(300);
+  const [initialDuration, setInitialDuration] = useState(300);
+  const [showReview, setShowReview] = useState(true);
 
-  const startQuiz = () => {
-    // TODO: Phase 2 - Connect to POST /api/quiz/generate
-    const selected = questionBank[subject] || questionBank['Operating Systems'];
-    setQuestions(selected);
+  const subjects = SUBJECTS_BY_CLASS[classId] || ['Physics'];
+  const chapters = CHAPTERS_BY_SUBJECT[subject] || [];
+
+  useEffect(() => {
+    if (step !== 'active') return;
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setTimeout(() => setStep('results'), 0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [step]);
+
+  const formatTime = (secs) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const generateQuiz = () => {
+    // Filter mock questions, fallback cleanly so quiz always has enough questions
+    let pool = QUIZ_QUESTIONS_DATA.filter((q) => {
+      const matchSubject = q.subject === subject;
+      const matchType =
+        questionType === 'Mixed Quiz' ||
+        (questionType === 'MCQs' && q.type === 'MCQ') ||
+        (questionType === 'Short Questions' && q.type === 'Short Question') ||
+        (questionType === 'Long Questions' && q.type === 'Long Question');
+      return matchSubject && matchType;
+    });
+
+    if (pool.length === 0) {
+      pool = QUIZ_QUESTIONS_DATA.filter((q) => q.subject === subject);
+    }
+    if (pool.length === 0) {
+      pool = QUIZ_QUESTIONS_DATA;
+    }
+
+    const picked = pool.slice(0, Math.min(questionCount, pool.length));
+    const totalSecs = picked.length * 60;
+
+    setQuestions(picked);
     setCurrentIdx(0);
     setAnswers({});
+    setInitialDuration(totalSecs);
+    setSecondsLeft(totalSecs);
+    setShowReview(true);
     setStep('active');
   };
 
-  const selectOption = (qId, optionIdx) => {
-    setAnswers((prev) => ({ ...prev, [qId]: optionIdx }));
-  };
-
-  const score = questions.reduce((acc, q) => {
-    return acc + (answers[q.id] === q.correctIndex ? 1 : 0);
-  }, 0);
-
-  const percent = questions.length
-    ? Math.round((score / questions.length) * 100)
+  const correctCount = questions.reduce(
+    (acc, q) => acc + (answers[q.id] === q.correctIndex ? 1 : 0),
+    0
+  );
+  const totalMarks = questions.length * 2;
+  const obtainedMarks = correctCount * 2;
+  const percentage = questions.length
+    ? Math.round((correctCount / questions.length) * 100)
     : 0;
+  const timeTaken = initialDuration - secondsLeft;
 
   return (
-    <div className="space-y-6 animate-fade-in-up">
+    <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2.5">
-          <span className="p-2 rounded-xl bg-purple-50 text-purple-600">
-            <Sparkles className="w-5 h-5" />
-          </span>
+        <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+          <Sparkles className="w-6 h-6 text-indigo-600" />
           AI Quiz Generator
         </h1>
         <p className="text-sm text-slate-600 mt-1">
-          Generate adaptive MCQs aligned with past paper trends and track topic accuracy.
+          Generate Class 9th–12th board quizzes by chapter, difficulty, and question type.
         </p>
       </div>
 
-      {/* Step 1: Configuration */}
+      {/* STEP 1: QUIZ CONFIGURATION */}
       {step === 'config' && (
-        <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 max-w-2xl space-y-6 shadow-xs">
+        <Card className="p-6 max-w-3xl space-y-5">
           <h2 className="text-lg font-bold text-slate-900">
-            Configure Your AI Quiz
+            Configure Quiz Parameters
           </h2>
 
-          <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-2">
-                Select Subject
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Class
               </label>
               <select
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                value={classId}
+                onChange={(e) => setClassId(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
               >
-                <option>Operating Systems</option>
-                <option>Database Systems</option>
-                <option>Data Structures</option>
+                {CLASSES_LIST.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Education Board
+              </label>
+              <select
+                value={board}
+                onChange={(e) => setBoard(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+              >
+                {EDUCATION_BOARDS.map((b) => (
+                  <option key={b.id} value={b.short}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Subject
+              </label>
+              <select
+                value={subject}
+                onChange={(e) => {
+                  setSubject(e.target.value);
+                  setChapter('All Chapters');
+                }}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+              >
+                {subjects.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Chapter
+              </label>
+              <select
+                value={chapter}
+                onChange={(e) => setChapter(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+              >
+                <option value="All Chapters">All Chapters</option>
+                {chapters.map((ch) => (
+                  <option key={ch} value={ch}>
+                    {ch}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Topic (Optional)
+              </label>
+              <input
+                type="text"
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="e.g. Equations of Motion"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Number of Questions
+              </label>
+              <select
+                value={questionCount}
+                onChange={(e) => setQuestionCount(Number(e.target.value))}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+              >
+                <option value={3}>3 Questions</option>
+                <option value={5}>5 Questions</option>
+                <option value={10}>10 Questions (Uses full sample pool)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Difficulty Level
               </label>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-2">
                 {['Easy', 'Medium', 'Hard'].map((lvl) => (
                   <button
                     key={lvl}
                     type="button"
                     onClick={() => setDifficulty(lvl)}
-                    className={`py-2.5 rounded-xl text-sm font-semibold border transition-all duration-200 ${
+                    className={`py-2 rounded-xl text-xs font-semibold border transition-colors ${
                       difficulty === lvl
-                        ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-transparent shadow-md shadow-indigo-500/20'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
@@ -238,232 +248,285 @@ export default function QuizGeneratorPage() {
               </div>
             </div>
 
-            <label className="flex items-center gap-3.5 p-4 rounded-2xl bg-indigo-50/70 border border-indigo-100 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={focusPastPapers}
-                onChange={(e) => setFocusPastPapers(e.target.checked)}
-                className="w-4 h-4 accent-indigo-600 rounded"
-              />
-              <div>
-                <p className="text-sm font-semibold text-slate-900">
-                  Prioritize High-Weightage Past Paper Topics
-                </p>
-                <p className="text-xs text-slate-600">
-                  Focuses questions on concepts repeated across 2021–2025 exams.
-                </p>
-              </div>
-            </label>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Question Type
+              </label>
+              <select
+                value={questionType}
+                onChange={(e) => setQuestionType(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+              >
+                <option>MCQs</option>
+                <option>Short Questions</option>
+                <option>Long Questions</option>
+                <option>Mixed Quiz</option>
+              </select>
+            </div>
           </div>
 
           <button
-            onClick={startQuiz}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:opacity-95 text-white font-semibold px-7 py-3.5 rounded-xl text-sm shadow-lg shadow-indigo-500/25 transition-all hover:scale-[1.02]"
+            onClick={generateQuiz}
+            className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 py-3 rounded-xl text-sm transition-colors"
           >
             <Sparkles className="w-4 h-4" />
-            Generate AI Quiz
+            Generate Quiz
           </button>
-        </div>
+        </Card>
       )}
 
-      {/* Step 2: Active Quiz */}
+      {/* STEP 2: ACTIVE QUIZ ATTEMPT INTERFACE */}
       {step === 'active' && questions[currentIdx] && (
-        <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 max-w-3xl space-y-6 shadow-sm animate-fade-in-up">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>
-              Question {currentIdx + 1} of {questions.length} • {difficulty}
-            </span>
-            <span className="bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full">
-              {questions[currentIdx].pastPaperRef}
-            </span>
-          </div>
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
+          {/* Question Card */}
+          <Card className="lg:col-span-3 p-6 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-2">
+                <Badge variant="primary">
+                  Question {currentIdx + 1} / {questions.length}
+                </Badge>
+                <Badge variant="neutral">{questions[currentIdx].type}</Badge>
+                <Badge variant="success">
+                  {questions[currentIdx].pastPaperRef}
+                </Badge>
+              </div>
+              <div className="inline-flex items-center gap-1.5 text-sm font-mono font-bold text-rose-600 bg-rose-50 px-3 py-1 rounded-xl">
+                <Clock className="w-4 h-4" />
+                {formatTime(secondsLeft)}
+              </div>
+            </div>
 
-          <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-indigo-600 to-violet-600 transition-all duration-500 ease-out rounded-full"
-              style={{
-                width: `${((currentIdx + 1) / questions.length) * 100}%`,
-              }}
-            />
-          </div>
+            <div>
+              <p className="text-xs font-semibold text-indigo-600 mb-1">
+                {questions[currentIdx].chapter} • {difficulty}
+              </p>
+              <h2 className="text-lg font-bold text-slate-900">
+                {questions[currentIdx].question}
+              </h2>
+            </div>
 
-          <div>
-            <span className="text-xs font-bold text-indigo-600 uppercase tracking-wider">
-              Topic: {questions[currentIdx].topic}
-            </span>
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1.5">
-              {questions[currentIdx].question}
-            </h2>
-          </div>
+            <div className="space-y-3">
+              {questions[currentIdx].options.map((opt, idx) => {
+                const isSelected = answers[questions[currentIdx].id] === idx;
+                return (
+                  <button
+                    key={opt}
+                    onClick={() =>
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [questions[currentIdx].id]: idx,
+                      }))
+                    }
+                    className={`w-full text-left p-4 rounded-xl border text-sm font-medium transition-colors ${
+                      isSelected
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-950'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <span className="font-bold mr-2 text-indigo-600">
+                      {String.fromCharCode(65 + idx)}.
+                    </span>
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="space-y-3">
-            {questions[currentIdx].options.map((opt, idx) => {
-              const isSelected = answers[questions[currentIdx].id] === idx;
-              return (
+            <div className="flex items-center justify-between pt-2">
+              <button
+                onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+                disabled={currentIdx === 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 disabled:opacity-40"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Previous
+              </button>
+
+              {currentIdx < questions.length - 1 ? (
                 <button
-                  key={opt}
-                  onClick={() => selectOption(questions[currentIdx].id, idx)}
-                  className={`w-full text-left p-4 rounded-2xl border text-sm font-medium transition-all duration-200 ${
-                    isSelected
-                      ? 'border-indigo-600 bg-indigo-50 text-indigo-950 shadow-xs scale-[1.01]'
-                      : 'border-slate-200 hover:bg-slate-50 hover:border-slate-300 text-slate-700'
-                  }`}
+                  onClick={() => setCurrentIdx((i) => i + 1)}
+                  className="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-5 py-2.5 rounded-xl text-sm"
                 >
-                  <span className="font-bold mr-2.5 text-indigo-600">
-                    {String.fromCharCode(65 + idx)}.
-                  </span>
-                  {opt}
+                  Next
+                  <ArrowRight className="w-4 h-4" />
                 </button>
-              );
-            })}
-          </div>
+              ) : (
+                <button
+                  onClick={() => setStep('results')}
+                  className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-5 py-2.5 rounded-xl text-sm"
+                >
+                  Submit Quiz
+                </button>
+              )}
+            </div>
+          </Card>
 
-          <div className="flex items-center justify-between pt-2">
+          {/* Question Navigation Panel */}
+          <Card className="p-5 h-fit space-y-4">
+            <h3 className="font-bold text-sm text-slate-900">
+              Question Navigator
+            </h3>
+            <div className="grid grid-cols-5 gap-2">
+              {questions.map((q, idx) => {
+                const answered = answers[q.id] !== undefined;
+                const isCurrent = idx === currentIdx;
+                return (
+                  <button
+                    key={q.id}
+                    onClick={() => setCurrentIdx(idx)}
+                    className={`h-9 rounded-lg text-xs font-bold border transition-colors ${
+                      isCurrent
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : answered
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-50 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-[11px] text-slate-500 space-y-1 pt-2 border-t border-slate-100">
+              <p>Answered: {Object.keys(answers).length} / {questions.length}</p>
+              <p>Board: {board} • Class {classId}</p>
+            </div>
             <button
-              onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
-              disabled={currentIdx === 0}
-              className="px-4 py-2 text-sm font-semibold text-slate-600 disabled:opacity-40 hover:text-slate-900"
+              onClick={() => setStep('results')}
+              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold transition-colors"
             >
-              Previous
+              Finish &amp; Submit Quiz
             </button>
-
-            {currentIdx < questions.length - 1 ? (
-              <button
-                onClick={() => setCurrentIdx((i) => i + 1)}
-                disabled={answers[questions[currentIdx].id] === undefined}
-                className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold px-5 py-2.5 rounded-xl text-sm transition-all"
-              >
-                Next Question
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                onClick={() => setStep('results')}
-                disabled={answers[questions[currentIdx].id] === undefined}
-                className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold px-6 py-2.5 rounded-xl text-sm shadow-md shadow-emerald-500/20 transition-all"
-              >
-                Submit Quiz
-              </button>
-            )}
-          </div>
+          </Card>
         </div>
       )}
 
-      {/* Step 3: Results */}
+      {/* STEP 3: QUIZ RESULTS */}
       {step === 'results' && (
-        <div className="space-y-6 max-w-3xl animate-fade-in-up">
-          <div className="bg-white rounded-3xl border border-slate-200 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5 shadow-sm">
-            <div className="flex items-center gap-5">
-              {/* Animated SVG Progress Ring */}
-              <div className="relative w-20 h-20 shrink-0">
-                <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
-                  <circle
-                    cx="40"
-                    cy="40"
-                    r="34"
-                    fill="none"
-                    stroke="#e2e8f0"
-                    strokeWidth="8"
-                  />
-                  <circle
-                    cx="40"
-                    cy="40"
-                    r="34"
-                    fill="none"
-                    stroke="#4f46e5"
-                    strokeWidth="8"
-                    strokeLinecap="round"
-                    strokeDasharray={213.6}
-                    strokeDashoffset={213.6 - (213.6 * percent) / 100}
-                    className="transition-all duration-700 ease-out"
-                  />
-                </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-base font-bold text-slate-900">
-                  {percent}%
-                </span>
-              </div>
-
+        <div className="space-y-6 max-w-3xl">
+          <Card className="p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
-                <p className="text-xs font-bold uppercase text-indigo-600">
-                  Quiz Completed • {subject}
-                </p>
-                <h2 className="text-2xl font-bold text-slate-900 mt-0.5">
-                  Score: {score} / {questions.length}
+                <Badge variant="primary">
+                  Class {classId} • {board} • {subject}
+                </Badge>
+                <h2 className="text-2xl font-bold text-slate-900 mt-2">
+                  Quiz Performance Summary
                 </h2>
                 <p className="text-sm text-slate-600 mt-1">
-                  Topic accuracy updates your Weakness Detection report.
+                  {percentage >= 75
+                    ? 'Great work! Your concept clarity on this chapter is strong.'
+                    : 'Needs revision. Check Weakness Detection for chapter-wise focus.'}
+                </p>
+              </div>
+              <div className="text-left sm:text-right">
+                <p className="text-xs text-slate-500">Percentage</p>
+                <p className="text-3xl font-bold text-indigo-600">
+                  {percentage}%
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <p className="text-[11px] text-slate-500">Total Marks</p>
+                <p className="text-lg font-bold text-slate-900">{totalMarks}</p>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <p className="text-[11px] text-slate-500">Obtained</p>
+                <p className="text-lg font-bold text-indigo-600">{obtainedMarks}</p>
+              </div>
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-100">
+                <p className="text-[11px] text-emerald-700">Correct</p>
+                <p className="text-lg font-bold text-emerald-700">{correctCount}</p>
+              </div>
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-100">
+                <p className="text-[11px] text-rose-700">Incorrect</p>
+                <p className="text-lg font-bold text-rose-700">
+                  {questions.length - correctCount}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <p className="text-[11px] text-slate-500">Time Taken</p>
+                <p className="text-lg font-bold text-slate-900">
+                  {formatTime(timeTaken)}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap gap-2.5">
               <button
-                onClick={() => setStep('config')}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={() => setShowReview(!showReview)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                <RotateCcw className="w-4 h-4" />
-                New Quiz
+                {showReview ? 'Hide Answer Review' : 'Review Answers'}
+              </button>
+              <button
+                onClick={() => setStep('config')}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Try Again
               </button>
               <Link
                 href="/weakness"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 shadow-md shadow-indigo-500/20"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
               >
-                <Target className="w-4 h-4" />
-                View Weaknesses
+                <Target className="w-3.5 h-3.5" />
+                View Weakness Report
               </Link>
             </div>
-          </div>
+          </Card>
 
-          <div className="space-y-4">
-            {questions.map((q, i) => {
-              const userAns = answers[q.id];
-              const isCorrect = userAns === q.correctIndex;
-              return (
-                <div
-                  key={q.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className="font-semibold text-slate-900 text-sm sm:text-base">
-                      {i + 1}. {q.question}
-                    </h3>
-                    {isCorrect ? (
-                      <span className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                        <Check className="w-4 h-4" />
-                      </span>
-                    ) : (
-                      <span className="w-7 h-7 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
-                        <X className="w-4 h-4" />
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs space-y-1">
-                    <p className="text-slate-600">
+          {showReview && (
+            <div className="space-y-3">
+              {questions.map((q, idx) => {
+                const userAns = answers[q.id];
+                const isCorrect = userAns === q.correctIndex;
+                return (
+                  <Card key={q.id} className="p-5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="font-semibold text-sm text-slate-900">
+                        {idx + 1}. {q.question}
+                      </h3>
+                      {isCorrect ? (
+                        <span className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                          <Check className="w-4 h-4" />
+                        </span>
+                      ) : (
+                        <span className="w-6 h-6 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                          <X className="w-4 h-4" />
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600">
                       Your Answer:{' '}
                       <span
                         className={`font-semibold ${
                           isCorrect ? 'text-emerald-700' : 'text-rose-700'
                         }`}
                       >
-                        {q.options[userAns]}
+                        {userAns !== undefined
+                          ? q.options[userAns]
+                          : 'Not Attempted'}
                       </span>
                     </p>
                     {!isCorrect && (
-                      <p className="text-emerald-700 font-semibold">
+                      <p className="text-xs font-semibold text-emerald-700">
                         Correct Answer: {q.options[q.correctIndex]}
                       </p>
                     )}
-                  </div>
-                  <div className="p-3.5 rounded-xl bg-slate-50 text-xs text-slate-700 leading-relaxed">
-                    <span className="font-bold text-slate-900">
-                      AI Explanation:{' '}
-                    </span>
-                    {q.explanation}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                    <div className="p-3 rounded-xl bg-slate-50 text-xs text-slate-700">
+                      <span className="font-bold text-slate-900">
+                        Explanation:{' '}
+                      </span>
+                      {q.explanation}
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

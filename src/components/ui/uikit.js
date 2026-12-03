@@ -4,9 +4,7 @@ import { X } from 'lucide-react';
 
 export function Card({ children, className = '' }) {
   return (
-    <div
-      className={`bg-white rounded-2xl border border-slate-200/90 shadow-xs ${className}`}
-    >
+    <div className={`bg-white rounded-2xl border border-slate-200/90 shadow-xs ${className}`}>
       {children}
     </div>
   );
@@ -20,7 +18,6 @@ export function Badge({ children, variant = 'neutral', className = '' }) {
     warning: 'bg-amber-50 text-amber-700',
     danger: 'bg-rose-50 text-rose-700',
   };
-
   return (
     <span
       className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${
@@ -29,32 +26,6 @@ export function Badge({ children, variant = 'neutral', className = '' }) {
     >
       {children}
     </span>
-  );
-}
-
-export function Button({
-  children,
-  variant = 'primary',
-  className = '',
-  ...props
-}) {
-  const styles = {
-    primary: 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs',
-    secondary: 'bg-slate-900 hover:bg-slate-800 text-white',
-    outline:
-      'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200',
-    danger: 'bg-rose-600 hover:bg-rose-700 text-white',
-  };
-
-  return (
-    <button
-      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 ${
-        styles[variant] || styles.primary
-      } ${className}`}
-      {...props}
-    >
-      {children}
-    </button>
   );
 }
 

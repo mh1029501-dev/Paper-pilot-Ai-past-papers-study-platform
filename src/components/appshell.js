@@ -11,43 +11,11 @@ import {
   Bell,
   ChevronDown,
   User,
-  Settings,
   LogOut,
-  LayoutDashboard,
-  Users,
-  Layers,
-  Globe,
-  BookOpen,
-  FileText,
-  BookMarked,
-  Sparkles,
-  Syllabus,
-  Video,
-  Award,
-  Activity,
-  Shield,
 } from 'lucide-react';
 import Sidebar from './Sidebar';
 
-const publicRoutes = ['/', '/about', '/features', '/pricing', '/login', '/register'];
-
-const adminNav = [
-  { name: 'Overview', href: '/admin?tab=overview', tab: 'overview', icon: LayoutDashboard },
-  { name: 'Students', href: '/admin?tab=students', tab: 'students', icon: Users },
-  { name: 'Classes', href: '/admin?tab=classes', tab: 'classes', icon: Layers },
-  { name: 'Education Boards', href: '/admin?tab=boards', tab: 'boards', icon: Globe },
-  { name: 'Subjects', href: '/admin?tab=subjects', tab: 'subjects', icon: BookOpen },
-  { name: 'Textbooks', href: '/admin?tab=textbooks', tab: 'textbooks', icon: BookMarked },
-  { name: 'Chapters & Topics', href: '/admin?tab=chapters', tab: 'chapters', icon: FileText },
-  { name: 'Syllabus Management', href: '/admin?tab=syllabus', tab: 'syllabus', icon: BookOpen },
-  { name: 'Recorded Lectures', href: '/admin?tab=lectures', tab: 'lectures', icon: Video },
-  { name: 'Past Papers', href: '/admin?tab=past-papers', tab: 'past-papers', icon: FileText },
-  { name: 'Question Bank', href: '/admin?tab=questions', tab: 'questions', icon: Sparkles },
-  { name: 'Test Sessions', href: '/admin?tab=tests', tab: 'tests', icon: Award },
-  { name: 'Study Materials', href: '/admin?tab=materials', tab: 'materials', icon: BookMarked },
-  { name: 'AI Usage & Reports', href: '/admin?tab=reports', tab: 'reports', icon: Activity },
-  { name: 'Settings', href: '/admin?tab=settings', tab: 'settings', icon: Settings },
-];
+const publicRoutes = ['/', '/login', '/register'];
 
 export default function AppShell({ children }) {
   const pathname = usePathname();
@@ -57,9 +25,7 @@ export default function AppShell({ children }) {
   const [searchTerm, setSearchTerm] = useState('');
 
   const isPublic = publicRoutes.includes(pathname);
-  const isAdmin = pathname.startsWith('/admin');
 
-  // 1. PUBLIC WEBSITE LAYOUT
   if (isPublic) {
     return (
       <div className="min-h-screen flex flex-col bg-white text-slate-900">
@@ -78,20 +44,17 @@ export default function AppShell({ children }) {
               <Link href="/" className="hover:text-indigo-600 transition-colors">
                 Home
               </Link>
-              <Link href="/features" className="hover:text-indigo-600 transition-colors">
-                Features
+              <Link href="/#features" className="hover:text-indigo-600 transition-colors">
+                5 Core Features
+              </Link>
+              <Link href="/#classes" className="hover:text-indigo-600 transition-colors">
+                Classes 9th–12th
               </Link>
               <Link href="/#how-it-works" className="hover:text-indigo-600 transition-colors">
                 How It Works
               </Link>
-              <Link href="/classes" className="hover:text-indigo-600 transition-colors">
-                Subjects
-              </Link>
-              <Link href="/pricing" className="hover:text-indigo-600 transition-colors">
-                Pricing
-              </Link>
-              <Link href="/about" className="hover:text-indigo-600 transition-colors">
-                About
+              <Link href="/#faq" className="hover:text-indigo-600 transition-colors">
+                FAQ
               </Link>
             </nav>
 
@@ -103,10 +66,10 @@ export default function AppShell({ children }) {
                 Login
               </Link>
               <Link
-                href="/register"
+                href="/dashboard"
                 className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2.5 rounded-xl transition-colors"
               >
-                Get Started
+                Open Student Portal
               </Link>
             </div>
 
@@ -122,13 +85,11 @@ export default function AppShell({ children }) {
           {mobileMenuOpen && (
             <div className="md:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-2">
               <Link href="/" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">Home</Link>
-              <Link href="/features" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">Features</Link>
-              <Link href="/classes" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">Subjects & Classes</Link>
-              <Link href="/pricing" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">Pricing</Link>
-              <Link href="/about" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">About</Link>
+              <Link href="/#features" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">5 Core Features</Link>
+              <Link href="/#classes" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">Classes 9th–12th</Link>
               <div className="pt-3 flex gap-2">
                 <Link href="/login" onClick={() => setMobileMenuOpen(false)} className="flex-1 text-center py-2.5 rounded-xl border border-slate-200 text-sm font-semibold">Login</Link>
-                <Link href="/register" onClick={() => setMobileMenuOpen(false)} className="flex-1 text-center py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Get Started</Link>
+                <Link href="/dashboard" onClick={() => setMobileMenuOpen(false)} className="flex-1 text-center py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Portal</Link>
               </div>
             </div>
           )}
@@ -137,135 +98,43 @@ export default function AppShell({ children }) {
         <main className="flex-1">{children}</main>
 
         <footer className="bg-slate-950 text-slate-300 border-t border-slate-800 mt-16">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 sm:grid-cols-3 gap-8">
             <div>
-              <div className="flex items-center gap-2 text-white font-bold text-lg mb-3">
-                <GraduationCap className="w-6 h-6 text-indigo-400" />
+              <div className="flex items-center gap-2 text-white font-bold text-lg mb-2">
+                <GraduationCap className="w-5 h-5 text-indigo-400" />
                 PaperPilot AI
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
-                AI-powered study companion built for Class 9th, 10th, 11th, and 12th board exam preparation.
+                AI Past Paper Study Platform for Class 9th, 10th, 11th &amp; 12th Board Exam Preparation.
               </p>
             </div>
             <div>
-              <h4 className="text-white font-semibold text-sm mb-3">Platform</h4>
-              <ul className="space-y-2 text-xs text-slate-400">
-                <li><Link href="/features" className="hover:text-white">Features</Link></li>
-                <li><Link href="/pricing" className="hover:text-white">Pricing</Link></li>
-                <li><Link href="/about" className="hover:text-white">About Us</Link></li>
+              <h4 className="text-white font-semibold text-sm mb-2">7th Semester Modules</h4>
+              <ul className="space-y-1.5 text-xs text-slate-400">
+                <li><Link href="/lectures" className="hover:text-white">Recorded Lectures</Link></li>
+                <li><Link href="/assistant" className="hover:text-white">AI Study Assistant</Link></li>
+                <li><Link href="/quiz" className="hover:text-white">AI Quiz Generator</Link></li>
+                <li><Link href="/past-papers" className="hover:text-white">Past Paper Analysis</Link></li>
+                <li><Link href="/weakness" className="hover:text-white">Weakness Detection</Link></li>
+              </ul>
+            </div>
+            <div>
+              <h4 className="text-white font-semibold text-sm mb-2">Quick Access</h4>
+              <ul className="space-y-1.5 text-xs text-slate-400">
                 <li><Link href="/dashboard" className="hover:text-white">Student Dashboard</Link></li>
-              </ul>
-            </div>
-            <div>
-              <h4 className="text-white font-semibold text-sm mb-3">Academic</h4>
-              <ul className="space-y-2 text-xs text-slate-400">
-                <li><Link href="/classes" className="hover:text-white">Class 9th & 10th</Link></li>
-                <li><Link href="/classes" className="hover:text-white">Class 11th & 12th</Link></li>
-                <li><Link href="/past-papers" className="hover:text-white">Past Papers</Link></li>
-                <li><Link href="/mock-tests" className="hover:text-white">Mock Tests</Link></li>
-              </ul>
-            </div>
-            <div>
-              <h4 className="text-white font-semibold text-sm mb-3">Portals</h4>
-              <ul className="space-y-2 text-xs text-slate-400">
                 <li><Link href="/login" className="hover:text-white">Student Login</Link></li>
-                <li><Link href="/register" className="hover:text-white">Student Register</Link></li>
-                <li><Link href="/admin" className="hover:text-white">Admin Dashboard</Link></li>
+                <li><Link href="/register" className="hover:text-white">Create Account</Link></li>
               </ul>
             </div>
           </div>
-          <div className="border-t border-slate-800 py-5 text-center text-xs text-slate-500">
-            PaperPilot AI • Educational Platform Frontend Prototype
+          <div className="border-t border-slate-800 py-4 text-center text-xs text-slate-500">
+            PaperPilot AI • 7th Semester FYP-1 Web Portal
           </div>
         </footer>
       </div>
     );
   }
 
-  // 2. ADMIN PANEL LAYOUT
-  if (isAdmin) {
-    return (
-      <div className="min-h-screen bg-slate-50 text-slate-900">
-        {mobileMenuOpen && (
-          <div
-            onClick={() => setMobileMenuOpen(false)}
-            className="lg:hidden fixed inset-0 z-30 bg-slate-900/40"
-          />
-        )}
-        <aside
-          className={`fixed inset-y-0 left-0 z-40 w-64 bg-slate-950 text-slate-300 flex flex-col transition-transform duration-200 lg:translate-x-0 ${
-            mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-          }`}
-        >
-          <div className="h-16 px-5 border-b border-slate-800 flex items-center justify-between">
-            <Link href="/admin" className="flex items-center gap-2.5 text-white">
-              <Shield className="w-6 h-6 text-indigo-400" />
-              <div>
-                <span className="font-bold text-base block leading-tight">PaperPilot</span>
-                <span className="text-[11px] text-indigo-400">Admin Console</span>
-              </div>
-            </Link>
-            <button onClick={() => setMobileMenuOpen(false)} className="lg:hidden p-1 text-slate-400">
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-          <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-            {adminNav.map((item) => {
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.name}
-                  href={item.href}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
-                >
-                  <Icon className="w-4 h-4 text-slate-400" />
-                  {item.name}
-                </Link>
-              );
-            })}
-          </nav>
-          <div className="p-3 border-t border-slate-800">
-            <Link
-              href="/dashboard"
-              className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-            >
-              Back to Student Portal
-            </Link>
-          </div>
-        </aside>
-
-        <div className="lg:pl-64 min-h-screen flex flex-col">
-          <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-20">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
-              <span className="font-bold text-slate-900 text-sm sm:text-base">
-                Admin Management Console
-              </span>
-            </div>
-            <div className="flex items-center gap-3 text-xs font-semibold text-slate-600">
-              <span className="hidden sm:inline bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full">
-                Super Admin
-              </span>
-              <Link href="/" className="text-slate-600 hover:text-indigo-600">
-                Public Site
-              </Link>
-            </div>
-          </header>
-          <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
-            {children}
-          </main>
-        </div>
-      </div>
-    );
-  }
-
-  // 3. STUDENT PORTAL LAYOUT (Sidebar + Topbar)
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {mobileMenuOpen && (
@@ -277,7 +146,7 @@ export default function AppShell({ children }) {
       <Sidebar mobileOpen={mobileMenuOpen} setMobileOpen={setMobileMenuOpen} />
 
       <div className="lg:pl-64 min-h-screen flex flex-col">
-        {/* Student Top Navigation */}
+        {/* Student Topbar */}
         <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 flex-1 max-w-md">
             <button
@@ -293,14 +162,13 @@ export default function AppShell({ children }) {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search subjects, chapters, past papers..."
+                placeholder="Search lectures, past papers, topics..."
                 className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 relative">
-            {/* Notifications */}
             <div className="relative">
               <button
                 onClick={() => {
@@ -317,16 +185,15 @@ export default function AppShell({ children }) {
                 <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl border border-slate-200 shadow-lg p-4 space-y-2.5 z-50">
                   <p className="text-xs font-bold text-slate-900">Notifications</p>
                   <div className="text-xs p-2.5 rounded-xl bg-indigo-50 text-indigo-900">
-                    New FBISE 2024 Physics Past Paper added!
+                    FBISE 2024 Physics Past Paper added!
                   </div>
                   <div className="text-xs p-2.5 rounded-xl bg-amber-50 text-amber-900">
-                    Weakness Alert: Practice Physics Chapter 3 Dynamics.
+                    Weakness Alert: Revise Physics Ch 3 Dynamics.
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Profile Dropdown */}
             <div className="relative">
               <button
                 onClick={() => {
@@ -349,18 +216,11 @@ export default function AppShell({ children }) {
               {profileOpen && (
                 <div className="absolute right-0 mt-2 w-48 bg-white rounded-2xl border border-slate-200 shadow-lg py-2 z-50">
                   <Link
-                    href="/settings"
+                    href="/dashboard"
                     onClick={() => setProfileOpen(false)}
                     className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
-                    <User className="w-4 h-4" /> My Profile
-                  </Link>
-                  <Link
-                    href="/settings"
-                    onClick={() => setProfileOpen(false)}
-                    className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    <Settings className="w-4 h-4" /> Settings
+                    <User className="w-4 h-4" /> Student Dashboard
                   </Link>
                   <Link
                     href="/login"
