@@ -1,35 +1,62 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { GraduationCap } from 'lucide-react';
-import { CLASSES_LIST, EDUCATION_BOARDS } from '../../data/mockdata';
+import { apiFetch, setStoredToken } from '@/lib/apiclient';
+import { useAuth } from '@/context/authcontext';
 
 export default function RegisterPage() {
   const router = useRouter();
+  const { user, refreshAuth } = useAuth();
   const [form, setForm] = useState({
     fullName: '',
     email: '',
     password: '',
     confirmPassword: '',
-    classId: '9th',
-    boardId: 'fbise',
+    className: 'Class 9',
+    boardName: 'FBISE',
   });
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e) => {
+  useEffect(() => {
+    if (user) {
+      router.replace('/dashboard');
+    }
+  }, [user, router]);
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setError('');
     if (!form.fullName.trim() || !form.email.trim() || !form.password) {
       setError('Please complete all required fields.');
+      return;
+    }
+    if (form.password.length < 6) {
+      setError('Password must be at least 6 characters.');
       return;
     }
     if (form.password !== form.confirmPassword) {
       setError('Passwords do not match.');
       return;
     }
-    setError('');
-    router.push('/dashboard');
+
+    setSubmitting(true);
+    try {
+      const data = await apiFetch('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(form),
+      });
+      setStoredToken(data.access_token);
+      await refreshAuth();
+      router.push('/dashboard');
+    } catch (err) {
+      setError(err.message || 'Registration failed.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -40,10 +67,10 @@ export default function RegisterPage() {
             <GraduationCap className="w-6 h-6" />
           </div>
           <h1 className="text-2xl font-bold text-slate-900">
-            Student Registration
+            Create Student Account
           </h1>
           <p className="text-xs text-slate-500">
-            Select your class (9th–12th) and education board to start preparing.
+            Register to save your progress, quizzes, and study history.
           </p>
         </div>
 
@@ -62,7 +89,7 @@ export default function RegisterPage() {
               type="text"
               value={form.fullName}
               onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-              placeholder="e.g. Ahmed Raza"
+              placeholder="Enter your full name"
               className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
@@ -75,7 +102,7 @@ export default function RegisterPage() {
               type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
-              placeholder="ahmed@student.pk"
+              placeholder="you@example.com"
               className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
@@ -83,35 +110,32 @@ export default function RegisterPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Select Class
+                Class
               </label>
               <select
-                value={form.classId}
-                onChange={(e) => setForm({ ...form, classId: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                value={form.className}
+                onChange={(e) => setForm({ ...form, className: e.target.value })}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
               >
-                {CLASSES_LIST.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+                <option>Class 9</option>
+                <option>Class 10</option>
+                <option>Class 11</option>
+                <option>Class 12</option>
               </select>
             </div>
-
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Education Board
               </label>
               <select
-                value={form.boardId}
-                onChange={(e) => setForm({ ...form, boardId: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                value={form.boardName}
+                onChange={(e) => setForm({ ...form, boardName: e.target.value })}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
               >
-                {EDUCATION_BOARDS.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
+                <option>FBISE</option>
+                <option>BISE Lahore</option>
+                <option>Karachi Board</option>
+                <option>BISE Rawalpindi</option>
               </select>
             </div>
           </div>
@@ -125,8 +149,8 @@ export default function RegisterPage() {
                 type="password"
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
-                placeholder="Create password"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                placeholder="Minimum 6 characters"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
               />
             </div>
             <div>
@@ -140,21 +164,22 @@ export default function RegisterPage() {
                   setForm({ ...form, confirmPassword: e.target.value })
                 }
                 placeholder="Confirm password"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
               />
             </div>
           </div>
 
           <button
             type="submit"
-            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors"
+            disabled={submitting}
+            className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors"
           >
-            Create Account &amp; Open Portal
+            {submitting ? 'Creating Account...' : 'Create Account'}
           </button>
         </form>
 
         <p className="text-center text-xs text-slate-600">
-          Already have an account?{' '}
+          Already registered?{' '}
           <Link href="/login" className="text-indigo-600 font-semibold hover:underline">
             Login here
           </Link>

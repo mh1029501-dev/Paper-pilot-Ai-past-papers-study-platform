@@ -12,20 +12,37 @@ import {
   ChevronDown,
   User,
   LogOut,
+  Lock,
+  Shield,
 } from 'lucide-react';
 import Sidebar from './Sidebar';
+import { useAuth } from '@/context/authcontext';
 
 const publicRoutes = ['/', '/login', '/register'];
 
 export default function AppShell({ children }) {
   const pathname = usePathname();
+  const { user, profile, loading, logout, openAuthModal, navigateProtected } =
+    useAuth();
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
   const isPublic = publicRoutes.includes(pathname);
+  const isAdminRoute = pathname.startsWith('/admin');
 
+  const initials = user?.fullName
+    ? user.fullName
+        .split(' ')
+        .map((n) => n[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2)
+    : 'PP';
+
+  // 1. PUBLIC WEBSITE SHELL
   if (isPublic) {
     return (
       <div className="min-h-screen flex flex-col bg-white text-slate-900">
@@ -45,7 +62,7 @@ export default function AppShell({ children }) {
                 Home
               </Link>
               <Link href="/#features" className="hover:text-indigo-600 transition-colors">
-                5 Core Features
+                Five Core Features
               </Link>
               <Link href="/#classes" className="hover:text-indigo-600 transition-colors">
                 Classes 9th–12th
@@ -53,24 +70,48 @@ export default function AppShell({ children }) {
               <Link href="/#how-it-works" className="hover:text-indigo-600 transition-colors">
                 How It Works
               </Link>
-              <Link href="/#faq" className="hover:text-indigo-600 transition-colors">
-                FAQ
-              </Link>
+              <button
+                onClick={() => navigateProtected('/dashboard')}
+                className="hover:text-indigo-600 transition-colors"
+              >
+                Dashboard
+              </button>
             </nav>
 
             <div className="hidden md:flex items-center gap-3">
-              <Link
-                href="/login"
-                className="text-sm font-semibold text-slate-700 hover:text-indigo-600 px-3 py-2"
-              >
-                Login
-              </Link>
-              <Link
-                href="/dashboard"
-                className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2.5 rounded-xl transition-colors"
-              >
-                Open Student Portal
-              </Link>
+              {loading ? (
+                <span className="text-xs text-slate-400 px-3">Loading...</span>
+              ) : user ? (
+                <>
+                  <Link
+                    href={user.role === 'ADMIN' ? '/admin' : '/dashboard'}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors"
+                  >
+                    {user.role === 'ADMIN' ? 'Admin Panel' : 'Go to Dashboard'}
+                  </Link>
+                  <button
+                    onClick={logout}
+                    className="text-sm font-semibold text-rose-600 hover:bg-rose-50 px-3 py-2 rounded-xl"
+                  >
+                    Logout
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => openAuthModal('/dashboard', 'login')}
+                    className="text-sm font-semibold text-slate-700 hover:text-indigo-600 px-3 py-2"
+                  >
+                    Login
+                  </button>
+                  <button
+                    onClick={() => openAuthModal('/dashboard', 'signup')}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2.5 rounded-xl transition-colors"
+                  >
+                    Get Started
+                  </button>
+                </>
+              )}
             </div>
 
             <button
@@ -85,11 +126,50 @@ export default function AppShell({ children }) {
           {mobileMenuOpen && (
             <div className="md:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-2">
               <Link href="/" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">Home</Link>
-              <Link href="/#features" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">5 Core Features</Link>
+              <Link href="/#features" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">Five Core Features</Link>
               <Link href="/#classes" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-sm font-medium text-slate-700">Classes 9th–12th</Link>
               <div className="pt-3 flex gap-2">
-                <Link href="/login" onClick={() => setMobileMenuOpen(false)} className="flex-1 text-center py-2.5 rounded-xl border border-slate-200 text-sm font-semibold">Login</Link>
-                <Link href="/dashboard" onClick={() => setMobileMenuOpen(false)} className="flex-1 text-center py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Portal</Link>
+                {user ? (
+                  <>
+                    <Link
+                      href="/dashboard"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex-1 text-center py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold"
+                    >
+                      Dashboard
+                    </Link>
+                    <button
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        logout();
+                      }}
+                      className="flex-1 text-center py-2.5 rounded-xl border border-rose-200 text-rose-600 text-sm font-semibold"
+                    >
+                      Logout
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        openAuthModal('/dashboard', 'login');
+                      }}
+                      className="flex-1 text-center py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
+                    >
+                      Login
+                    </button>
+                    <button
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        openAuthModal('/dashboard', 'signup');
+                      }}
+                      className="flex-1 text-center py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold"
+                    >
+                      Get Started
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -109,32 +189,111 @@ export default function AppShell({ children }) {
               </p>
             </div>
             <div>
-              <h4 className="text-white font-semibold text-sm mb-2">7th Semester Modules</h4>
+              <h4 className="text-white font-semibold text-sm mb-2">Five Core Features</h4>
               <ul className="space-y-1.5 text-xs text-slate-400">
-                <li><Link href="/lectures" className="hover:text-white">Recorded Lectures</Link></li>
-                <li><Link href="/assistant" className="hover:text-white">AI Study Assistant</Link></li>
-                <li><Link href="/quiz" className="hover:text-white">AI Quiz Generator</Link></li>
-                <li><Link href="/past-papers" className="hover:text-white">Past Paper Analysis</Link></li>
-                <li><Link href="/weakness" className="hover:text-white">Weakness Detection</Link></li>
+                <li><button onClick={() => navigateProtected('/lectures')} className="hover:text-white">Recorded Lectures</button></li>
+                <li><button onClick={() => navigateProtected('/assistant')} className="hover:text-white">AI Study Assistant</button></li>
+                <li><button onClick={() => navigateProtected('/quiz')} className="hover:text-white">AI Quiz Generator</button></li>
+                <li><button onClick={() => navigateProtected('/past-papers')} className="hover:text-white">Past Paper Analysis</button></li>
+                <li><button onClick={() => navigateProtected('/weakness')} className="hover:text-white">Weakness Detection</button></li>
               </ul>
             </div>
             <div>
-              <h4 className="text-white font-semibold text-sm mb-2">Quick Access</h4>
+              <h4 className="text-white font-semibold text-sm mb-2">Account</h4>
               <ul className="space-y-1.5 text-xs text-slate-400">
-                <li><Link href="/dashboard" className="hover:text-white">Student Dashboard</Link></li>
-                <li><Link href="/login" className="hover:text-white">Student Login</Link></li>
+                <li><button onClick={() => navigateProtected('/dashboard')} className="hover:text-white">Student Dashboard</button></li>
+                <li><button onClick={() => navigateProtected('/profile')} className="hover:text-white">Student Profile</button></li>
+                <li><Link href="/login" className="hover:text-white">Login</Link></li>
                 <li><Link href="/register" className="hover:text-white">Create Account</Link></li>
               </ul>
             </div>
           </div>
           <div className="border-t border-slate-800 py-4 text-center text-xs text-slate-500">
-            PaperPilot AI • 7th Semester FYP-1 Web Portal
+            PaperPilot AI • Full-Stack Learning Platform
           </div>
         </footer>
       </div>
     );
   }
 
+  // 2. LOADING CHECK FOR PROTECTED ROUTES
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-medium text-slate-600">
+            Verifying your session...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. BLOCK UNAUTHENTICATED GUESTS FROM PROTECTED PAGES
+  if (!user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 max-w-md w-full text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900">
+            Authentication Required
+          </h1>
+          <p className="text-sm text-slate-600">
+            Please login or create a student account to access this section of PaperPilot AI.
+          </p>
+          <div className="flex gap-3 pt-2">
+            <button
+              onClick={() => openAuthModal(pathname, 'login')}
+              className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl text-sm"
+            >
+              Login / Sign Up
+            </button>
+            <Link
+              href="/"
+              className="flex-1 border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold py-2.5 rounded-xl text-sm"
+            >
+              Back Home
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. ROLE-BASED GUARD FOR ADMIN ROUTES
+  if (isAdminRoute && user.role !== 'ADMIN') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 max-w-md w-full text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <Shield className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900">
+            Access Denied (403)
+          </h1>
+          <p className="text-sm text-slate-600">
+            Students cannot access the Administrator Panel. Please return to your Student Dashboard.
+          </p>
+          <Link
+            href="/dashboard"
+            className="inline-block bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 py-2.5 rounded-xl text-sm"
+          >
+            Go to Student Dashboard
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  // 5. ADMIN ROUTE SHELL (Rendered directly by /admin page in Phase 3)
+  if (isAdminRoute) {
+    return <>{children}</>;
+  }
+
+  // 6. AUTHENTICATED STUDENT PORTAL SHELL
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {mobileMenuOpen && (
@@ -146,7 +305,6 @@ export default function AppShell({ children }) {
       <Sidebar mobileOpen={mobileMenuOpen} setMobileOpen={setMobileMenuOpen} />
 
       <div className="lg:pl-64 min-h-screen flex flex-col">
-        {/* Student Topbar */}
         <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 flex-1 max-w-md">
             <button
@@ -179,17 +337,13 @@ export default function AppShell({ children }) {
                 aria-label="Notifications"
               >
                 <Bell className="w-5 h-5" />
-                <span className="w-2 h-2 bg-rose-500 rounded-full absolute top-2 right-2" />
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl border border-slate-200 shadow-lg p-4 space-y-2.5 z-50">
+                <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl border border-slate-200 shadow-lg p-4 space-y-2 z-50">
                   <p className="text-xs font-bold text-slate-900">Notifications</p>
-                  <div className="text-xs p-2.5 rounded-xl bg-indigo-50 text-indigo-900">
-                    FBISE 2024 Physics Past Paper added!
-                  </div>
-                  <div className="text-xs p-2.5 rounded-xl bg-amber-50 text-amber-900">
-                    Weakness Alert: Revise Physics Ch 3 Dynamics.
-                  </div>
+                  <p className="text-xs text-slate-500">
+                    Logged in as {user.fullName}. Keep practicing quizzes and past papers!
+                  </p>
                 </div>
               )}
             </div>
@@ -202,33 +356,46 @@ export default function AppShell({ children }) {
                 }}
                 className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50"
               >
-                <div className="w-7 h-7 rounded-full bg-indigo-600 text-white text-xs font-bold flex items-center justify-center">
-                  AR
-                </div>
+                {profile?.avatarUrl ? (
+                  <img
+                    src={profile.avatarUrl}
+                    alt={user.fullName}
+                    className="w-7 h-7 rounded-full object-cover"
+                  />
+                ) : (
+                  <div className="w-7 h-7 rounded-full bg-indigo-600 text-white text-xs font-bold flex items-center justify-center">
+                    {initials}
+                  </div>
+                )}
                 <div className="hidden sm:block text-left">
                   <p className="text-xs font-semibold text-slate-900 leading-none">
-                    Ahmed Raza
+                    {user.fullName}
                   </p>
-                  <p className="text-[10px] text-slate-500">Class 9th • FBISE</p>
+                  <p className="text-[10px] text-slate-500">
+                    {profile?.className || 'Student'} • {profile?.boardName || 'Board'}
+                  </p>
                 </div>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
               </button>
+
               {profileOpen && (
                 <div className="absolute right-0 mt-2 w-48 bg-white rounded-2xl border border-slate-200 shadow-lg py-2 z-50">
                   <Link
-                    href="/dashboard"
+                    href="/profile"
                     onClick={() => setProfileOpen(false)}
                     className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
-                    <User className="w-4 h-4" /> Student Dashboard
+                    <User className="w-4 h-4" /> My Profile
                   </Link>
-                  <Link
-                    href="/login"
-                    onClick={() => setProfileOpen(false)}
-                    className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                  <button
+                    onClick={() => {
+                      setProfileOpen(false);
+                      logout();
+                    }}
+                    className="w-full flex items-center gap-2 px-4 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50"
                   >
                     <LogOut className="w-4 h-4" /> Logout
-                  </Link>
+                  </button>
                 </div>
               )}
             </div>

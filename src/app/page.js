@@ -13,70 +13,79 @@ import {
   GraduationCap,
   Layers,
 } from 'lucide-react';
-import { CLASSES_LIST } from '../data/mockdata';
+import { CLASSES_LIST } from '@/data/mockdata';
+import { useAuth } from '@/context/authcontext';
 
 const coreFeatures = [
   {
     title: 'Recorded Lectures',
     href: '/lectures',
     icon: Video,
-    desc: 'Filter lectures by Class 9th–12th, subject, and chapter with notes and completion tracking.',
+    desc: 'Watch board-aligned video lectures organized by class, subject, and chapter.',
   },
   {
     title: 'AI Study Assistant',
     href: '/assistant',
     icon: Bot,
-    desc: 'Interactive AI chat with history sidebar, topic selectors, and board-style explanations.',
+    desc: 'Ask educational questions and get clear explanations with persistent chat history.',
   },
   {
     title: 'AI Quiz Generator',
     href: '/quiz',
     icon: Sparkles,
-    desc: 'Generate MCQs, Short & Long quizzes by board, chapter, and difficulty with live timer.',
+    desc: 'Generate AI-based quizzes by subject and topic with instant scoring and history.',
   },
   {
     title: 'Past Paper Analysis',
     href: '/past-papers',
     icon: FileText,
-    desc: 'Explore 2020–2025 board papers, PDF preview modal, topic weightage, and repeated trends.',
+    desc: 'Upload PDFs or paper images to identify repeated questions and key topics.',
   },
   {
     title: 'Weakness Detection',
     href: '/weakness',
     icon: Target,
-    desc: 'Chapter-by-chapter accuracy diagnostics and personalized study recovery actions.',
+    desc: 'Analyze your quiz performance to spot weak topics and get personalized advice.',
   },
 ];
 
 const steps = [
-  { step: '01', title: 'Select Your Class', desc: 'Choose Class 9th, 10th, 11th, or 12th and your Education Board.' },
-  { step: '02', title: 'Watch Lectures', desc: 'Learn chapters with board numericals and built-in lecture notes.' },
-  { step: '03', title: 'Ask AI Assistant', desc: 'Clear topic doubts instantly with step-by-step explanations.' },
-  { step: '04', title: 'Practice Past Papers & Quizzes', desc: 'Attempt timed AI quizzes aligned with repeated board questions.' },
-  { step: '05', title: 'Fix Weak Topics', desc: 'Review Weakness Detection insights to raise your board exam score.' },
+  { step: '01', title: 'Create Your Account', desc: 'Register with your name, class, and board to personalize your portal.' },
+  { step: '02', title: 'Watch Lectures', desc: 'Learn chapters with embedded video lessons and track progress.' },
+  { step: '03', title: 'Ask AI Assistant', desc: 'Clear topic doubts anytime with your personal AI tutor.' },
+  { step: '04', title: 'Practice Past Papers & Quizzes', desc: 'Upload papers for AI analysis and attempt AI quizzes.' },
+  { step: '05', title: 'Fix Weak Topics', desc: 'Use Weakness Detection insights to improve exam scores.' },
 ];
 
 const faqs = [
   {
-    q: 'Which classes and education boards are covered?',
-    a: 'PaperPilot AI supports Class 9th, 10th, 11th, and 12th students across FBISE, BISE Lahore, Karachi Board, and BISE Rawalpindi.',
+    q: 'How do I access the five core AI learning features?',
+    a: 'Click Get Started or any feature card to login or create a free student account. Once logged in, all five features and your personalized dashboard unlock.',
   },
   {
-    q: 'Which features are active in 7th Semester (FYP-1)?',
-    a: 'Recorded Lectures, AI Study Assistant, AI Quiz Generator, Past Paper Analysis, and Weakness Detection are live in the frontend portal.',
+    q: 'Which classes are supported?',
+    a: 'PaperPilot AI supports Class 9th, 10th, 11th, and 12th board exam preparation across major Pakistani boards.',
   },
   {
-    q: 'What will be added in 8th Semester (FYP-2)?',
-    a: 'Personalized Study Planner, Mock Tests, Performance Analytics, Notes/Study Material, and Career Guidance along with full backend integration.',
+    q: 'What is included in the next semester roadmap?',
+    a: 'Personalized Study Planner, Full Mock Tests, Performance Analytics, Notes Library, and Career Guidance.',
   },
 ];
 
 export default function HomePage() {
+  const { user, openAuthModal, navigateProtected } = useAuth();
   const [openFaq, setOpenFaq] = useState(0);
+
+  const handleGetStarted = () => {
+    if (user) {
+      navigateProtected(user.role === 'ADMIN' ? '/admin' : '/dashboard');
+    } else {
+      openAuthModal('/dashboard', 'login');
+    }
+  };
 
   return (
     <div>
-      {/* Hero */}
       <section className="bg-slate-50 border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24 grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
           <div className="space-y-6">
@@ -88,100 +97,82 @@ export default function HomePage() {
               Your Smarter Way to Study, Practice &amp; Prepare
             </h1>
             <p className="text-base sm:text-lg text-slate-600 leading-relaxed">
-              Prepare for Matric and Intermediate exams with Recorded Lectures, AI
-              Study Assistant, AI Quiz Generator, Past Paper Analysis, and
-              Weakness Detection.
+              Learn smarter with Recorded Lectures, AI Study Assistant, AI Quiz
+              Generator, Past Paper Analysis, and Weakness Detection.
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
-              <Link
-                href="/dashboard"
+              <button
+                onClick={handleGetStarted}
                 className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 py-3 rounded-xl text-sm transition-colors"
               >
-                Get Started
+                {user
+                  ? user.role === 'ADMIN'
+                    ? 'Open Admin Panel'
+                    : 'Go to Dashboard'
+                  : 'Get Started'}
                 <ArrowRight className="w-4 h-4" />
-              </Link>
+              </button>
               <Link
                 href="/#features"
                 className="inline-flex items-center gap-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 font-semibold px-6 py-3 rounded-xl text-sm transition-colors"
               >
-                Explore 5 Features
-              </Link>
-              <Link
-                href="/login"
-                className="inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-700 font-semibold px-4 py-3 text-sm"
-              >
-                Student Login
+                Explore Features
               </Link>
             </div>
           </div>
 
-          {/* Dashboard Preview */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-lg p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div>
                 <p className="text-xs font-semibold text-indigo-600 uppercase">
-                  Student Portal Preview
+                  Interactive Platform Preview
                 </p>
                 <h3 className="font-bold text-slate-900 text-lg">
-                  Class 9th • FBISE Board Prep
+                  Personalized Student Workspace
                 </h3>
               </div>
               <span className="text-xs font-semibold bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full">
-                71% Ready
+                AI Powered
               </span>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
                 <p className="text-[11px] text-slate-500">Lectures</p>
-                <p className="text-lg font-bold text-slate-900">24 Videos</p>
+                <p className="text-base font-bold text-slate-900">9th–12th Books</p>
               </div>
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-[11px] text-slate-500">Avg Quiz</p>
-                <p className="text-lg font-bold text-indigo-600">78%</p>
+                <p className="text-[11px] text-slate-500">AI Quizzes</p>
+                <p className="text-base font-bold text-indigo-600">Live Scoring</p>
               </div>
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-[11px] text-slate-500">Weak Topics</p>
-                <p className="text-lg font-bold text-rose-600">3 Alerts</p>
+                <p className="text-[11px] text-slate-500">Past Papers</p>
+                <p className="text-base font-bold text-rose-600">PDF + OCR AI</p>
               </div>
             </div>
 
-            <div className="space-y-2.5">
-              <div className="flex justify-between text-xs font-semibold text-slate-700">
-                <span>Physics • Ch 1: Physical Quantities</span>
-                <span>85%</span>
-              </div>
-              <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div className="h-full w-[85%] bg-indigo-600 rounded-full" />
-              </div>
-              <div className="flex justify-between text-xs font-semibold text-slate-700 pt-1">
-                <span>Physics • Ch 3: Dynamics (Weak Area)</span>
-                <span className="text-rose-600">42%</span>
-              </div>
-              <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div className="h-full w-[42%] bg-rose-500 rounded-full" />
-              </div>
-            </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Sign in or create an account to track your personal lecture progress, quiz scores, uploaded past paper analyses, and weak topics.
+            </p>
           </div>
         </div>
       </section>
 
-      {/* Supported Classes */}
       <section id="classes" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <div className="text-center max-w-2xl mx-auto mb-10">
           <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
-            Built for Class 9th, 10th, 11th &amp; 12th
+            Supported Academic Classes
           </h2>
           <p className="text-sm text-slate-600 mt-2">
-            Choose your class and education board inside the portal to unlock targeted lectures, quizzes, and past papers.
+            Login to browse classes, books, recorded lectures, and board past papers.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {CLASSES_LIST.map((cls) => (
-            <Link
+            <button
               key={cls.id}
-              href="/dashboard"
-              className="bg-white rounded-2xl border border-slate-200 p-6 hover:border-indigo-300 hover:shadow-md transition-all"
+              onClick={() => navigateProtected('/lectures')}
+              className="text-left bg-white rounded-2xl border border-slate-200 p-6 hover:border-indigo-300 hover:shadow-md transition-all"
             >
               <span className="text-xs font-semibold bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full">
                 {cls.subtitle}
@@ -191,32 +182,31 @@ export default function HomePage() {
                 FBISE • Lahore • Karachi • RWP
               </p>
               <p className="text-xs font-semibold text-indigo-600 mt-4 inline-flex items-center gap-1">
-                Open Class Portal <ArrowRight className="w-3.5 h-3.5" />
+                Start Learning <ArrowRight className="w-3.5 h-3.5" />
               </p>
-            </Link>
+            </button>
           ))}
         </div>
       </section>
 
-      {/* 5 Core Features */}
       <section id="features" className="bg-slate-50 border-y border-slate-200 py-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-12">
             <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
-              5 Core Features (7th Semester FYP-1)
+              Five Core AI Learning Features
             </h2>
             <p className="text-sm text-slate-600 mt-2">
-              Every module works together to turn board past papers into actionable study insights.
+              Click any module below to log in and open that feature inside your student portal.
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {coreFeatures.map((f) => {
               const Icon = f.icon;
               return (
-                <Link
+                <button
                   key={f.title}
-                  href={f.href}
-                  className="bg-white rounded-2xl border border-slate-200 p-6 hover:border-indigo-300 hover:shadow-md transition-all flex flex-col justify-between"
+                  onClick={() => navigateProtected(f.href)}
+                  className="text-left bg-white rounded-2xl border border-slate-200 p-6 hover:border-indigo-300 hover:shadow-md transition-all flex flex-col justify-between"
                 >
                   <div>
                     <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-4">
@@ -226,35 +216,33 @@ export default function HomePage() {
                     <p className="text-sm text-slate-600 mt-2 leading-relaxed">{f.desc}</p>
                   </div>
                   <span className="mt-5 text-xs font-semibold text-indigo-600 inline-flex items-center gap-1">
-                    Open Feature <ArrowRight className="w-3.5 h-3.5" />
+                    Open Module <ArrowRight className="w-3.5 h-3.5" />
                   </span>
-                </Link>
+                </button>
               );
             })}
 
-            {/* 8th Semester Roadmap Card */}
             <div className="bg-slate-900 text-white rounded-2xl p-6 flex flex-col justify-between">
               <div>
                 <div className="w-11 h-11 rounded-xl bg-white/10 text-indigo-300 flex items-center justify-center mb-4">
                   <Layers className="w-5 h-5" />
                 </div>
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
-                  Coming in 8th Semester
+                  Next Semester Roadmap
                 </span>
-                <h3 className="font-bold text-lg mt-1">FYP-2 Expansion</h3>
+                <h3 className="font-bold text-lg mt-1">Upcoming Expansion</h3>
                 <p className="text-xs text-slate-300 mt-2 leading-relaxed">
-                  Study Planner, Mock Tests, Performance Analytics, Notes/Study Material &amp; Career Guidance will be added in Phase 2.
+                  Study Planner, Mock Tests, Performance Analytics, Notes Library &amp; Career Guidance.
                 </p>
               </div>
               <span className="mt-5 text-xs font-medium text-slate-400">
-                Planned Next Semester
+                Phase 2 Modules
               </span>
             </div>
           </div>
         </div>
       </section>
 
-      {/* How It Works */}
       <section id="how-it-works" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <div className="text-center max-w-2xl mx-auto mb-12">
           <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
@@ -274,7 +262,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* FAQ */}
       <section id="faq" className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <h2 className="text-2xl font-bold text-slate-900 text-center mb-8">
           Frequently Asked Questions

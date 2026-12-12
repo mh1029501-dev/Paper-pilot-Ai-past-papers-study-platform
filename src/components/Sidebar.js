@@ -10,9 +10,12 @@ import {
   Sparkles,
   FileText,
   Target,
+  User,
   LogOut,
+  Shield,
   X,
 } from 'lucide-react';
+import { useAuth } from '@/context/authcontext';
 
 const navItems = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
@@ -21,10 +24,12 @@ const navItems = [
   { name: 'AI Quiz Generator', href: '/quiz', icon: Sparkles },
   { name: 'Past Paper Analysis', href: '/past-papers', icon: FileText },
   { name: 'Weakness Detection', href: '/weakness', icon: Target },
+  { name: 'My Profile', href: '/profile', icon: User },
 ];
 
 export default function Sidebar({ mobileOpen, setMobileOpen }) {
   const pathname = usePathname();
+  const { user, logout } = useAuth();
 
   return (
     <aside
@@ -42,7 +47,7 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
               PaperPilot AI
             </span>
             <span className="text-[11px] text-indigo-600 font-medium">
-              Class 9th – 12th
+              Student Portal
             </span>
           </div>
         </Link>
@@ -57,7 +62,7 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
 
       <nav className="flex-1 p-4 space-y-1.5 overflow-y-auto">
         <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-          7th Sem Core Modules
+          Core Learning Modules
         </p>
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -84,24 +89,28 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
         })}
       </nav>
 
-      <div className="p-4 border-t border-slate-100 space-y-2.5">
-        <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
-          <p className="text-[11px] font-bold text-slate-800">
-            FYP-1: 5 Features Active
-          </p>
-          <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-            8th Sem Roadmap: Study Planner, Mock Tests, Notes &amp; Analytics.
-          </p>
-        </div>
+      <div className="p-4 border-t border-slate-100 space-y-2">
+        {user?.role === 'ADMIN' && (
+          <Link
+            href="/admin"
+            onClick={() => setMobileOpen(false)}
+            className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition-colors"
+          >
+            <Shield className="w-4 h-4 text-indigo-400" />
+            Admin Dashboard
+          </Link>
+        )}
 
-        <Link
-          href="/login"
-          onClick={() => setMobileOpen(false)}
-          className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium text-rose-600 hover:bg-rose-50 transition-colors"
+        <button
+          onClick={() => {
+            setMobileOpen(false);
+            logout();
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium text-rose-600 hover:bg-rose-50 transition-colors"
         >
           <LogOut className="w-4 h-4" />
           Logout
-        </Link>
+        </button>
       </div>
     </aside>
   );

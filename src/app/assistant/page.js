@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Bot,
   Send,
@@ -10,160 +10,148 @@ import {
   MessageSquare,
   Copy,
   Check,
-  RotateCcw,
 } from 'lucide-react';
-import {
-  CLASSES_LIST,
-  SUBJECTS_BY_CLASS,
-  CHAPTERS_BY_SUBJECT,
-} from '../../data/mockdata';
-import { Card } from '../../components/ui/uikit';
+import { apiFetch } from '@/lib/apiclient';
+import { Card } from '@/components/ui/uikit';
 
 const suggestedPrompts = [
   'Explain this topic in simple words.',
-  'Give me examples.',
+  'Give me board exam examples.',
   'Explain this question step by step.',
   'Summarize this chapter.',
-  'Help me understand this concept.',
 ];
-
-const initialSessions = [
-  {
-    id: 'chat-1',
-    title: 'Class 9th Physics • Kinematics',
-    classId: '9th',
-    subject: 'Physics',
-    chapter: 'Chapter 2: Kinematics',
-    topic: 'Equations of Motion',
-    messages: [
-      {
-        id: 'm1',
-        role: 'assistant',
-        time: '10:00 AM',
-        content:
-          'Assalam-o-Alaikum! Select your Class (9th–12th), Subject, Chapter, and Topic above. Ask me anything about board exam concepts or past paper questions.',
-      },
-      {
-        id: 'm2',
-        role: 'user',
-        time: '10:02 AM',
-        content: 'Explain this topic in simple words: Equations of Motion.',
-      },
-      {
-        id: 'm3',
-        role: 'assistant',
-        time: '10:02 AM',
-        content:
-          'Simple Explanation (Class 9th Physics - Kinematics):\n\nEquations of motion connect 5 quantities: initial velocity (vi), final velocity (vf), acceleration (a), time (t), and distance (S).\n\n1. vf = vi + at (Use when distance S is not given)\n2. S = vi*t + 1/2 a*t^2 (Use when final velocity vf is not given)\n3. 2aS = vf^2 - vi^2 (Use when time t is not given)\n\nBoard Exam Tip: Always write given data and SI units first before putting values in the formula.',
-      },
-    ],
-  },
-  {
-    id: 'chat-2',
-    title: 'Class 10th Math • Matrices',
-    classId: '10th',
-    subject: 'Mathematics',
-    chapter: 'Chapter 1: Matrices & Determinants',
-    topic: 'Cramer Rule',
-    messages: [
-      {
-        id: 'm4',
-        role: 'assistant',
-        time: 'Yesterday',
-        content:
-          'Ready to help with Class 10th Mathematics! Ask about Cramer Rule or Matrix Inversion Method.',
-      },
-    ],
-  },
-];
-
-function buildMockAnswer(prompt, context) {
-  return `PaperPilot AI Answer (${context.classId} • ${context.subject} • ${context.chapter}):\n\nTopic Focus: ${
-    context.topic || 'General Concept'
-  }\n\n1. Simple Concept: For "${prompt}", start by defining the core physical or mathematical principle clearly in 2–3 lines.\n2. Board Exam Example: Include one neat example, equation, or labeled diagram.\n3. Past Paper Marking Tip: Board examiners award separate marks for definition (1), formula/example (2), and final units.\n\n(Mock Frontend Response — Live AI API will connect in Backend Phase.)`;
-}
 
 export default function AssistantPage() {
-  const [sessions, setSessions] = useState(initialSessions);
-  const [activeId, setActiveId] = useState(initialSessions[0].id);
+  const [curriculum, setCurriculum] = useState([]);
+  const [sessions, setSessions] = useState([]);
+  const [activeId, setActiveId] = useState('');
+  const [context, setContext] = useState({
+    className: 'Class 9',
+    subject: 'Physics',
+    chapter: 'Kinematics',
+    topic: '',
+  });
   const [input, setInput] = useState('');
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
+  const [error, setError] = useState('');
+
+  const loadData = useCallback(async () => {
+    try {
+      const [list, curr] = await Promise.all([
+        apiFetch('/assistant/sessions'),
+        apiFetch('/lectures/curriculum'),
+      ]);
+      setCurriculum(curr.classes || []);
+      if (Array.isArray(list) && list.length > 0) {
+        setSessions(list);
+        setActiveId((prev) => prev || list[0].id);
+      } else {
+        const starterId = `session-${Date.now()}`;
+        setSessions([
+          {
+            id: starterId,
+            title: 'New Study Chat',
+            className: 'Class 9',
+            subject: 'Physics',
+            chapter: '',
+            topic: '',
+            messages: [
+              {
+                id: 'welcome',
+                role: 'assistant',
+                time: 'Now',
+                content:
+                  'Assalam-o-Alaikum! Select your Class, Book, Chapter, or Important Topic above and ask any board exam question. Your chat history is saved in MongoDB.',
+              },
+            ],
+          },
+        ]);
+        setActiveId(starterId);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const cls = params.get('className');
+      const subj = params.get('subject');
+      const ch = params.get('chapter');
+      const top = params.get('topic');
+      if (cls || subj || ch || top) {
+        setContext((prev) => ({
+          className: cls || prev.className,
+          subject: subj || prev.subject,
+          chapter: ch || prev.chapter,
+          topic: top || prev.topic,
+        }));
+      }
+    }
+    loadData();
+  }, [loadData]);
 
   const activeSession =
-    sessions.find((s) => s.id === activeId) || sessions[0];
+    sessions.find((s) => s.id === activeId) || sessions[0] || null;
 
-  const subjectsForClass = SUBJECTS_BY_CLASS[activeSession.classId] || [];
-  const chaptersForSubject =
-    CHAPTERS_BY_SUBJECT[activeSession.subject] || ['Chapter 1'];
-
-  const updateContext = (field, value) => {
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id !== activeSession.id) return s;
-        const updated = { ...s, [field]: value };
-        if (field === 'subject') {
-          updated.chapter = (CHAPTERS_BY_SUBJECT[value] || ['Chapter 1'])[0];
-        }
-        updated.title = `Class ${updated.classId} ${updated.subject}`;
-        return updated;
-      })
-    );
-  };
+  const activeClassObj =
+    curriculum.find((c) => c.name === context.className) || curriculum[0];
+  const books = activeClassObj?.books || [];
+  const activeBookObj = books.find((b) => b.name === context.subject) || books[0];
+  const chapters = activeBookObj?.chapters || [];
 
   const createNewChat = () => {
-    const newId = `chat-${Date.now()}`;
-    const newChat = {
+    const newId = `session-${Date.now()}`;
+    const fresh = {
       id: newId,
-      title: 'New Study Session',
-      classId: '9th',
-      subject: 'Physics',
-      chapter: 'Chapter 1: Physical Quantities & Measurement',
-      topic: '',
+      title: `${context.className} ${context.subject}`,
+      ...context,
       messages: [
         {
           id: `welcome-${Date.now()}`,
           role: 'assistant',
-          time: 'Just now',
-          content:
-            'New study session started! Select your Class, Subject, and Chapter above and ask your question.',
+          time: 'Now',
+          content: `Started new study session for ${context.className} ${context.subject}. Ask your question below!`,
         },
       ],
     };
-    setSessions((prev) => [newChat, ...prev]);
+    setSessions((prev) => [fresh, ...prev]);
     setActiveId(newId);
   };
 
-  const clearConversation = () => {
-    setSessions((prev) =>
-      prev.map((s) =>
-        s.id === activeSession.id
-          ? {
-              ...s,
-              messages: [
-                {
-                  id: `cleared-${Date.now()}`,
-                  role: 'assistant',
-                  time: 'Just now',
-                  content: 'Conversation cleared. Ask a new question below!',
-                },
-              ],
-            }
-          : s
-      )
-    );
+  const deleteSession = async (sessionId) => {
+    try {
+      await apiFetch(`/assistant/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+      });
+      const remaining = sessions.filter((s) => s.id !== sessionId);
+      if (remaining.length === 0) {
+        await loadData();
+      } else {
+        setSessions(remaining);
+        if (activeId === sessionId) setActiveId(remaining[0].id);
+      }
+    } catch (err) {
+      setError(err.message);
+    }
   };
 
-  const handleSend = (promptText) => {
-    const query = (promptText !== undefined ? promptText : input).trim();
-    if (!query || isTyping) return;
+  const handleSend = async (promptOverride) => {
+    const query = (promptOverride !== undefined ? promptOverride : input).trim();
+    if (!query || isTyping || !activeSession) return;
+    setError('');
 
     const nowTime = new Date().toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
     });
 
-    const userMsg = {
+    const tempUserMsg = {
       id: `u-${Date.now()}`,
       role: 'user',
       time: nowTime,
@@ -171,40 +159,42 @@ export default function AssistantPage() {
     };
 
     const currentSessionId = activeSession.id;
-    const contextSnapshot = {
-      classId: activeSession.classId,
-      subject: activeSession.subject,
-      chapter: activeSession.chapter,
-      topic: activeSession.topic,
-    };
-
     setSessions((prev) =>
       prev.map((s) =>
         s.id === currentSessionId
-          ? { ...s, messages: [...s.messages, userMsg] }
+          ? { ...s, messages: [...s.messages, tempUserMsg] }
           : s
       )
     );
     setInput('');
     setIsTyping(true);
 
-    // TODO: Phase 2 - Connect to POST /api/assistant
-    setTimeout(() => {
-      const botMsg = {
-        id: `a-${Date.now()}`,
-        role: 'assistant',
-        time: nowTime,
-        content: buildMockAnswer(query, contextSnapshot),
-      };
+    try {
+      const res = await apiFetch('/assistant/chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: currentSessionId,
+          sessionTitle: `${context.className} ${context.subject}`,
+          className: context.className,
+          subject: context.subject,
+          chapter: context.chapter,
+          topic: context.topic,
+          message: query,
+        }),
+      });
+
       setSessions((prev) =>
         prev.map((s) =>
           s.id === currentSessionId
-            ? { ...s, messages: [...s.messages, botMsg] }
+            ? { ...s, messages: [...s.messages, res.reply] }
             : s
         )
       );
+    } catch (err) {
+      setError(err.message || 'AI Assistant failed to respond.');
+    } finally {
       setIsTyping(false);
-    }, 650);
+    }
   };
 
   const copyText = (id, text) => {
@@ -217,143 +207,142 @@ export default function AssistantPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-            <Bot className="w-6 h-6 text-indigo-600" />
-            AI Study Assistant
-          </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Ask syllabus concepts for Class 9th–12th with board-focused explanations.
-          </p>
-        </div>
-        <button
-          onClick={clearConversation}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 self-start sm:self-auto"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          Clear Conversation
-        </button>
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+          <Bot className="w-6 h-6 text-indigo-600" />
+          AI Study Assistant (Live Gemini AI)
+        </h1>
+        <p className="text-sm text-slate-600 mt-1">
+          Real AI explanations tailored to your Class, Book, Chapter, and Important Topic.
+        </p>
       </div>
 
-      {/* Main Split Layout: Chat History Sidebar + Chat Area */}
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-medium">
+          {error}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
-        {/* Left: Chat History Sidebar */}
         <Card className="p-4 flex flex-col gap-3 h-fit lg:h-[640px]">
           <button
             onClick={createNewChat}
-            className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold py-2.5 rounded-xl transition-colors"
+            className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold py-2.5 rounded-xl"
           >
             <Plus className="w-4 h-4" />
             New Study Chat
           </button>
 
-          <p className="text-[11px] font-bold uppercase text-slate-400 px-1 pt-1">
-            Chat History
+          <p className="text-[11px] font-bold uppercase text-slate-400 px-1">
+            Saved Chat History
           </p>
 
           <div className="space-y-1.5 flex-1 overflow-y-auto">
-            {sessions.map((s) => (
-              <div
-                key={s.id}
-                className={`flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer transition-colors ${
-                  s.id === activeSession.id
-                    ? 'bg-indigo-50 text-indigo-800'
-                    : 'hover:bg-slate-50 text-slate-700'
-                }`}
-                onClick={() => setActiveId(s.id)}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                  <span className="text-xs font-medium truncate">{s.title}</span>
-                </div>
-                {sessions.length > 1 && (
+            {loadingHistory ? (
+              <p className="text-xs text-slate-400 px-2">Loading history...</p>
+            ) : (
+              sessions.map((s) => (
+                <div
+                  key={s.id}
+                  onClick={() => setActiveId(s.id)}
+                  className={`flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer ${
+                    s.id === activeSession?.id
+                      ? 'bg-indigo-50 text-indigo-800'
+                      : 'hover:bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                    <span className="text-xs font-medium truncate">
+                      {s.title}
+                    </span>
+                  </div>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      const remaining = sessions.filter((x) => x.id !== s.id);
-                      setSessions(remaining);
-                      if (s.id === activeSession.id) {
-                        setActiveId(remaining[0].id);
-                      }
+                      deleteSession(s.id);
                     }}
                     className="text-slate-400 hover:text-rose-600 p-1"
-                    aria-label="Delete chat"
+                    aria-label="Delete session"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
-                )}
-              </div>
-            ))}
+                </div>
+              ))
+            )}
           </div>
         </Card>
 
-        {/* Right: Main Chat Area */}
         <Card className="lg:col-span-3 flex flex-col h-[640px] overflow-hidden">
-          {/* Context Selectors */}
           <div className="p-3.5 border-b border-slate-100 bg-slate-50 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <select
-              value={activeSession.classId}
-              onChange={(e) => updateContext('classId', e.target.value)}
+              value={context.className}
+              onChange={(e) =>
+                setContext({ ...context, className: e.target.value })
+              }
               className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
             >
-              {CLASSES_LIST.map((c) => (
-                <option key={c.id} value={c.id}>
+              {curriculum.map((c) => (
+                <option key={c.id} value={c.name}>
                   {c.name}
                 </option>
               ))}
             </select>
 
             <select
-              value={activeSession.subject}
-              onChange={(e) => updateContext('subject', e.target.value)}
+              value={context.subject}
+              onChange={(e) =>
+                setContext({ ...context, subject: e.target.value })
+              }
               className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
             >
-              {subjectsForClass.map((subj) => (
-                <option key={subj} value={subj}>
-                  {subj}
+              {books.map((b) => (
+                <option key={b.id} value={b.name}>
+                  {b.name}
                 </option>
               ))}
             </select>
 
             <select
-              value={activeSession.chapter}
-              onChange={(e) => updateContext('chapter', e.target.value)}
+              value={context.chapter}
+              onChange={(e) =>
+                setContext({ ...context, chapter: e.target.value })
+              }
               className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
             >
-              {chaptersForSubject.map((ch) => (
-                <option key={ch} value={ch}>
-                  {ch}
+              {chapters.map((ch) => (
+                <option key={ch.id} value={ch.title}>
+                  Ch {ch.number}: {ch.title}
                 </option>
               ))}
             </select>
 
             <input
               type="text"
-              value={activeSession.topic}
-              onChange={(e) => updateContext('topic', e.target.value)}
-              placeholder="Topic (optional)..."
-              className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              value={context.topic}
+              onChange={(e) =>
+                setContext({ ...context, topic: e.target.value })
+              }
+              placeholder="Important Topic..."
+              className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
             />
           </div>
 
-          {/* Suggested Prompts */}
           <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center gap-2 overflow-x-auto">
             <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
             {suggestedPrompts.map((p) => (
               <button
                 key={p}
                 onClick={() => handleSend(p)}
-                className="shrink-0 text-[11px] font-medium bg-slate-50 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 px-3 py-1 rounded-full transition-colors"
+                className="shrink-0 text-[11px] font-medium bg-slate-50 hover:bg-indigo-50 border border-slate-200 px-3 py-1 rounded-full"
               >
                 {p}
               </button>
             ))}
           </div>
 
-          {/* Conversation Messages */}
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
-            {activeSession.messages.map((msg) => (
+            {(activeSession?.messages || []).map((msg) => (
               <div
                 key={msg.id}
                 className={`flex flex-col ${
@@ -402,7 +391,6 @@ export default function AssistantPage() {
             )}
           </div>
 
-          {/* Input Bar */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -414,13 +402,13 @@ export default function AssistantPage() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={`Ask about ${activeSession.subject} (${activeSession.chapter})...`}
+              placeholder={`Ask AI about ${context.subject}...`}
               className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <button
               type="submit"
               disabled={!input.trim() || isTyping}
-              className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors"
+              className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold px-4 py-2.5 rounded-xl text-sm"
             >
               Send
               <Send className="w-4 h-4" />

@@ -1,419 +1,401 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
-  FileText,
-  Upload,
-  Eye,
+  Video,
+  Bot,
   Sparkles,
-  TrendingUp,
-  Activity,
-  Check,
-  Download,
+  FileText,
+  Target,
+  ArrowRight,
+  User,
+  Award,
+  Printer,
 } from 'lucide-react';
-import {
-  CLASSES_LIST,
-  EDUCATION_BOARDS,
-  PAST_PAPERS_DATA,
-  PAST_PAPER_TRENDS,
-} from '../../data/mockdata';
-import { Card, Badge, Modal, ProgressBar } from '../../components/ui/uikit';
+import { apiFetch } from '@/lib/apiclient';
+import { Card, Badge, ProgressBar, Modal } from '@/components/ui/uikit';
 
-export default function PastPapersPage() {
-  const [activeTab, setActiveTab] = useState('browse');
-  const [classFilter, setClassFilter] = useState('All');
-  const [boardFilter, setBoardFilter] = useState('All');
-  const [subjectFilter, setSubjectFilter] = useState('All');
-  const [yearFilter, setYearFilter] = useState('All');
-  const [sessionFilter, setSessionFilter] = useState('All');
-  const [typeFilter, setTypeFilter] = useState('All');
+const quickModules = [
+  { title: 'Recorded Lectures', href: '/lectures', icon: Video, note: 'Books, chapters & videos' },
+  { title: 'AI Study Assistant', href: '/assistant', icon: Bot, note: 'Ask syllabus questions' },
+  { title: 'AI Quiz Generator', href: '/quiz', icon: Sparkles, note: 'Practice AI quizzes' },
+  { title: 'Past Paper Analysis', href: '/past-papers', icon: FileText, note: '3-year trends & papers' },
+  { title: 'Weakness Detection', href: '/weakness', icon: Target, note: 'Review weak topics' },
+];
 
-  const [previewPaper, setPreviewPaper] = useState(null);
-  const [uploadedName, setUploadedName] = useState(null);
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+export default function StudentDashboardPage() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [activeGenPaper, setActiveGenPaper] = useState(null);
 
-  const filteredPapers = PAST_PAPERS_DATA.filter((p) => {
+  useEffect(() => {
+    let active = true;
+    async function loadDashboard() {
+      try {
+        const json = await apiFetch('/dashboard');
+        if (active) setData(json);
+      } catch (err) {
+        if (active) setError(err.message || 'Failed to load dashboard');
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    loadDashboard();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (loading) {
     return (
-      (classFilter === 'All' || p.classId === classFilter) &&
-      (boardFilter === 'All' || p.board === boardFilter) &&
-      (subjectFilter === 'All' || p.subject === subjectFilter) &&
-      (yearFilter === 'All' || p.year === yearFilter) &&
-      (sessionFilter === 'All' || p.session === sessionFilter) &&
-      (typeFilter === 'All' || p.paperType === typeFilter)
+      <div className="py-20 text-center text-sm text-slate-500">
+        Loading your personalized dashboard...
+      </div>
     );
-  });
+  }
 
-  const trends = PAST_PAPER_TRENDS.Physics;
+  if (error || !data) {
+    return (
+      <Card className="p-6 text-center text-sm text-rose-600">
+        {error || 'Unable to load dashboard data.'}
+      </Card>
+    );
+  }
 
-  const handleUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setIsAnalyzing(true);
-    setTimeout(() => {
-      setUploadedName(file.name);
-      setIsAnalyzing(false);
-    }, 850);
-  };
+  const {
+    user,
+    profile,
+    stats,
+    recentQuizzes,
+    recentLectures,
+    weakTopics,
+    publishedPapers = [],
+  } = data;
 
   return (
     <div className="space-y-6">
-      {/* Header + Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-            <FileText className="w-6 h-6 text-indigo-600" />
-            Past Papers &amp; AI Analysis
-          </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Browse Class 9th–12th board papers, preview PDFs, and inspect multi-year trends.
-          </p>
-        </div>
-
-        <div className="inline-flex bg-white border border-slate-200 p-1 rounded-xl self-start">
-          <button
-            onClick={() => setActiveTab('browse')}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              activeTab === 'browse'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Browse Past Papers
-          </button>
-          <button
-            onClick={() => setActiveTab('analysis')}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              activeTab === 'analysis'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            AI Analysis Dashboard
-          </button>
-        </div>
-      </div>
-
-      {/* TAB 1: BROWSE & FILTER PAST PAPERS */}
-      {activeTab === 'browse' && (
-        <div className="space-y-5">
-          {/* Upload Banner */}
-          <Card className="p-4 border-dashed border-indigo-300 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                <Upload className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  Upload Past Paper PDF for Quick Analysis
-                </h2>
-                <p className="text-xs text-slate-600">
-                  Frontend demo scanner — real PDF parsing connects in Backend Phase.
-                </p>
-                {uploadedName && (
-                  <p className="text-xs text-emerald-700 font-semibold mt-1 flex items-center gap-1">
-                    <Check className="w-3.5 h-3.5" /> Scanned: {uploadedName}
-                  </p>
-                )}
-              </div>
-            </div>
-            <label className="cursor-pointer inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shrink-0">
-              {isAnalyzing ? 'Scanning PDF...' : 'Upload PDF'}
-              <input
-                type="file"
-                accept=".pdf"
-                onChange={handleUpload}
-                className="hidden"
-              />
-            </label>
-          </Card>
-
-          {/* 6 Filters */}
-          <Card className="p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            <select
-              value={classFilter}
-              onChange={(e) => setClassFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
-            >
-              <option value="All">All Classes</option>
-              {CLASSES_LIST.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={boardFilter}
-              onChange={(e) => setBoardFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
-            >
-              <option value="All">All Boards</option>
-              {EDUCATION_BOARDS.map((b) => (
-                <option key={b.id} value={b.short}>
-                  {b.short}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={subjectFilter}
-              onChange={(e) => setSubjectFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
-            >
-              <option value="All">All Subjects</option>
-              <option>Physics</option>
-              <option>Mathematics</option>
-              <option>Chemistry</option>
-              <option>Computer Science</option>
-            </select>
-
-            <select
-              value={yearFilter}
-              onChange={(e) => setYearFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
-            >
-              <option value="All">All Years</option>
-              <option>2024</option>
-              <option>2023</option>
-            </select>
-
-            <select
-              value={sessionFilter}
-              onChange={(e) => setSessionFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
-            >
-              <option value="All">All Sessions</option>
-              <option>Annual</option>
-              <option>Morning</option>
-              <option>Supplementary</option>
-            </select>
-
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
-            >
-              <option value="All">All Paper Types</option>
-              <option>Objective + Subjective</option>
-              <option>Subjective</option>
-            </select>
-          </Card>
-
-          {/* Past Paper Cards */}
-          {filteredPapers.length === 0 ? (
-            <Card className="p-10 text-center text-sm text-slate-500">
-              No past papers match these filters.
-            </Card>
+      <Card className="p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="flex items-center gap-4">
+          {profile?.avatarUrl ? (
+            <img
+              src={profile.avatarUrl}
+              alt={user.fullName}
+              className="w-14 h-14 rounded-2xl object-cover border border-slate-200"
+            />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredPapers.map((p) => (
-                <Card
-                  key={p.id}
-                  className="p-5 flex flex-col justify-between space-y-4"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="primary">Class {p.classId}</Badge>
-                      <Badge variant="neutral">{p.board}</Badge>
-                      <Badge variant="success">{p.year}</Badge>
-                    </div>
-                    <h3 className="font-bold text-slate-900 text-base">
-                      {p.title}
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      {p.subject} • {p.session} • {p.paperType} ({p.totalMarks} Marks)
-                    </p>
-                  </div>
-
-                  <div className="flex gap-2.5 pt-2 border-t border-slate-100">
-                    <button
-                      onClick={() => setPreviewPaper(p)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      PDF Preview
-                    </button>
-                    <Link
-                      href="/quiz"
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      Practice
-                    </Link>
-                  </div>
-                </Card>
-              ))}
+            <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white font-bold text-lg flex items-center justify-center shrink-0">
+              {user.fullName?.slice(0, 2).toUpperCase()}
             </div>
           )}
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-1">
+              <Badge variant="primary">{profile?.className || 'Class 9'}</Badge>
+              <Badge variant="neutral">{profile?.boardName || 'FBISE'}</Badge>
+              <Badge variant="success">
+                {profile?.educationLevel || 'Matric (SSC)'}
+              </Badge>
+            </div>
+            <h1 className="text-2xl font-bold text-slate-900">
+              Welcome back, {user.fullName}
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {profile?.institution ? `${profile.institution} • ` : ''}
+              Subjects: {(profile?.subjects || []).join(', ') || 'Not selected yet'}
+            </p>
+          </div>
         </div>
-      )}
 
-      {/* TAB 2: PAST PAPER ANALYSIS DASHBOARD */}
-      {activeTab === 'analysis' && (
-        <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-xs text-amber-900">
-            <span className="font-semibold">
-              AI-Generated Estimates (Sample Data — Class 9th Physics Board Trends 2021–2025)
+        <Link
+          href="/profile"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 self-start md:self-auto"
+        >
+          <User className="w-4 h-4" />
+          Edit Student Profile
+        </Link>
+      </Card>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <Card className="p-4">
+          <p className="text-xs font-medium text-slate-500">Lectures Watched</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1">
+            {stats.lecturesWatched} / {stats.totalPublishedLectures}
+          </p>
+          <p className="text-xs text-indigo-600 mt-1">Recorded Lectures</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-medium text-slate-500">Completed Quizzes</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1">
+            {stats.completedQuizzes}
+          </p>
+          <p className="text-xs text-slate-500 mt-1">AI Quizzes Taken</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-medium text-slate-500">Published Papers</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1">
+            {publishedPapers.length}
+          </p>
+          <p className="text-xs text-slate-500 mt-1">Teacher AI Papers</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-medium text-slate-500">Average Quiz Score</p>
+          <p className="text-2xl font-bold text-emerald-600 mt-1">
+            {stats.avgQuizScore}%
+          </p>
+          <p className="text-xs text-slate-500 mt-1">Overall Performance</p>
+        </Card>
+        <Card className="p-4 space-y-2">
+          <div className="flex justify-between text-xs font-medium text-slate-500">
+            <span>Learning Progress</span>
+            <span className="font-bold text-indigo-600">
+              {stats.overallProgress}%
             </span>
-            <Badge variant="warning">Estimate Preview</Badge>
           </div>
+          <ProgressBar value={stats.overallProgress} />
+          <p className="text-[11px] text-rose-600 font-medium">
+            {stats.weakTopicsCount} Weak Topics Detected
+          </p>
+        </Card>
+      </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Chapter-wise Question Distribution */}
-            <Card className="p-6 space-y-4">
-              <h2 className="font-bold text-slate-900 flex items-center gap-2">
-                <Activity className="w-5 h-5 text-indigo-600" />
-                Chapter-Wise Question Weightage
-              </h2>
-              <div className="space-y-3.5">
-                {trends.chapterDistribution.map((c) => (
-                  <div key={c.chapter} className="space-y-1.5">
-                    <div className="flex justify-between text-xs font-semibold">
-                      <span className="text-slate-800">{c.chapter}</span>
-                      <span className="text-slate-600">
-                        {c.percentage}% ({c.marks})
-                      </span>
-                    </div>
-                    <ProgressBar value={c.percentage * 2.5} />
-                  </div>
-                ))}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+        {quickModules.map((m) => {
+          const Icon = m.icon;
+          return (
+            <Link
+              key={m.href}
+              href={m.href}
+              className="bg-white rounded-2xl border border-slate-200 p-4 hover:border-indigo-300 hover:shadow-sm transition-all flex items-center gap-3"
+            >
+              <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                <Icon className="w-5 h-5" />
               </div>
-            </Card>
-
-            {/* MCQ / Short / Long Question Trends & Year Comparison */}
-            <Card className="p-6 space-y-5">
-              <h2 className="font-bold text-slate-900 flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-emerald-600" />
-                MCQ, Short &amp; Long Question Trends
-              </h2>
-              <div className="space-y-3">
-                {trends.questionTypeTrends.map((t) => (
-                  <div key={t.label} className="space-y-1">
-                    <div className="flex justify-between text-xs font-semibold">
-                      <span>{t.label}</span>
-                      <span>{t.share}%</span>
-                    </div>
-                    <ProgressBar
-                      value={t.share}
-                      colorClass="bg-emerald-600"
-                    />
-                  </div>
-                ))}
+              <div className="min-w-0">
+                <p className="font-bold text-sm text-slate-900 truncate">{m.title}</p>
+                <p className="text-[11px] text-slate-500 truncate">{m.note}</p>
               </div>
+            </Link>
+          );
+        })}
+      </div>
 
-              <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                <h3 className="text-xs font-bold uppercase text-slate-500">
-                  Year-Wise Comparison (Conceptual vs Numerical %)
-                </h3>
-                {trends.yearlyComparison.map((y) => (
-                  <div key={y.year} className="flex items-center gap-3 text-xs">
-                    <span className="w-20 font-semibold text-slate-700">
-                      {y.year}
-                    </span>
-                    <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden flex">
-                      <div
-                        className="bg-indigo-600 h-full"
-                        style={{ width: `${y.conceptual}%` }}
-                      />
-                      <div
-                        className="bg-amber-500 h-full"
-                        style={{ width: `${y.numerical}%` }}
-                      />
-                    </div>
-                    <span className="text-[11px] text-slate-500 w-20 text-right">
-                      {y.conceptual}% / {y.numerical}%
-                    </span>
+      {/* NEW: Published AI Practice Papers by Teachers */}
+      <Card className="p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
+            <Award className="w-5 h-5 text-indigo-600" />
+            Published AI Practice Papers (From Teachers)
+          </h2>
+          <Badge variant="primary">{publishedPapers.length} Available</Badge>
+        </div>
+
+        {publishedPapers.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            No AI practice papers published yet. When your teacher generates and publishes a paper from Admin Panel, it will appear right here.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {publishedPapers.map((gp) => (
+              <div
+                key={gp._id}
+                className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    <Badge variant="primary">{gp.className}</Badge>
+                    <Badge variant="neutral">{gp.boardName}</Badge>
+                    <Badge variant="success">{gp.totalMarks} Marks</Badge>
                   </div>
-                ))}
-              </div>
-            </Card>
-          </div>
-
-          {/* Frequently Repeated Questions */}
-          <Card className="p-6 space-y-4">
-            <h2 className="font-bold text-slate-900">
-              Frequently Repeated Questions &amp; Important Topics
-            </h2>
-            <div className="space-y-3">
-              {trends.repeatedQuestions.map((rq) => (
-                <div
-                  key={rq.id}
-                  className="p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                  <h3 className="font-bold text-sm text-slate-900">{gp.title}</h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {gp.subjectName} • {gp.chapters} • {gp.timeAllowed}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setActiveGenPaper(gp)}
+                  className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
                 >
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="danger">{rq.frequency}</Badge>
-                      <Badge variant="neutral">{rq.chapter}</Badge>
-                      {rq.years.map((yr) => (
-                        <Badge key={yr} variant="primary">
-                          {yr}
-                        </Badge>
-                      ))}
-                    </div>
-                    <p className="text-sm font-medium text-slate-900">
-                      {rq.question}
-                    </p>
+                  Open Question Paper
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <Card className="p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-slate-900">Recent AI Quizzes</h3>
+            <Link href="/quiz" className="text-xs text-indigo-600 font-semibold">
+              Take Quiz
+            </Link>
+          </div>
+          {recentQuizzes.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4">No quizzes attempted yet.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {recentQuizzes.map((q) => (
+                <div
+                  key={q._id}
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between"
+                >
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">{q.subject}</p>
+                    <p className="text-[11px] text-slate-500">{q.chapter}</p>
                   </div>
-                  <Link
-                    href="/quiz"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-xs font-semibold shrink-0 self-start sm:self-center"
-                  >
-                    Practice Quiz
-                  </Link>
+                  <Badge variant={q.percentage < 50 ? 'danger' : 'success'}>
+                    {q.percentage}%
+                  </Badge>
                 </div>
               ))}
             </div>
-          </Card>
-        </div>
-      )}
+          )}
+        </Card>
 
-      {/* PDF PREVIEW MODAL */}
-      <Modal
-        open={Boolean(previewPaper)}
-        onClose={() => setPreviewPaper(null)}
-        title={previewPaper ? previewPaper.title : 'Past Paper Preview'}
-      >
-        {previewPaper && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 text-xs text-slate-600">
-              <span>
-                Class {previewPaper.classId} • {previewPaper.board} •{' '}
-                {previewPaper.year} ({previewPaper.session})
-              </span>
-              <span className="font-bold text-slate-900">
-                Total Marks: {previewPaper.totalMarks}
-              </span>
-            </div>
-
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-3">
-              <p className="text-xs font-bold uppercase text-indigo-600">
-                Frontend PDF Document Preview
-              </p>
-              {previewPaper.questionsPreview.map((qText) => (
-                <p
-                  key={qText}
-                  className="text-sm text-slate-800 leading-relaxed border-b border-slate-200/70 pb-2 last:border-0"
+        <Card className="p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-slate-900">Recently Watched Lectures</h3>
+            <Link href="/lectures" className="text-xs text-indigo-600 font-semibold">
+              Browse
+            </Link>
+          </div>
+          {recentLectures.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4">No lectures watched yet.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {recentLectures.map((lp) => (
+                <Link
+                  key={lp._id}
+                  href="/lectures"
+                  className="block p-3 rounded-xl bg-slate-50 border border-slate-100 hover:border-indigo-200"
                 >
-                  {qText}
-                </p>
+                  <p className="text-xs font-bold text-slate-900 line-clamp-1">
+                    {lp.lectureId?.title || 'Recorded Lecture'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Progress: {lp.progressPercent}% {lp.completed ? '• Completed' : ''}
+                  </p>
+                </Link>
               ))}
             </div>
+          )}
+        </Card>
 
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setPreviewPaper(null)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download PDF (Backend Ready)
-              </button>
-              <Link
-                href="/quiz"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
-              >
-                Practice Questions
-              </Link>
+        <Card className="p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-slate-900">Weakness Summary</h3>
+            <Link href="/weakness" className="text-xs text-indigo-600 font-semibold">
+              View All
+            </Link>
+          </div>
+          {weakTopics.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4">
+              Complete an AI quiz to unlock personalized weakness detection.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {weakTopics.map((wt) => (
+                <div
+                  key={wt._id}
+                  className="p-3 rounded-xl bg-rose-50/70 border border-rose-100 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {wt.topic}
+                    </p>
+                    <p className="text-[11px] text-slate-600">{wt.subject}</p>
+                  </div>
+                  <span className="text-xs font-bold text-rose-600 shrink-0">
+                    {wt.accuracy}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <Link
+            href="/weakness"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 pt-1"
+          >
+            Open Weakness Analysis <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </Card>
+      </div>
+
+      {/* Generated Paper Reader Modal */}
+      <Modal
+        open={Boolean(activeGenPaper)}
+        onClose={() => setActiveGenPaper(null)}
+        title={activeGenPaper ? activeGenPaper.title : ''}
+      >
+        {activeGenPaper && (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <span className="font-semibold text-slate-700">
+                {activeGenPaper.className} • {activeGenPaper.boardName} •{' '}
+                {activeGenPaper.subjectName}
+              </span>
+              <div className="flex items-center gap-2">
+                <Badge variant="primary">{activeGenPaper.totalMarks} Marks</Badge>
+                <Badge variant="neutral">{activeGenPaper.timeAllowed}</Badge>
+                <button
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print / PDF
+                </button>
+              </div>
+            </div>
+
+            {activeGenPaper.paperContent?.instructions && (
+              <p className="text-slate-600 italic">
+                {activeGenPaper.paperContent.instructions}
+              </p>
+            )}
+
+            <div className="space-y-3">
+              <h4 className="font-bold text-indigo-700 text-sm">
+                Section A: Multiple Choice Questions
+              </h4>
+              {(activeGenPaper.paperContent?.sectionA_mcqs || []).map((m, i) => (
+                <div key={i} className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="font-semibold text-slate-900">
+                    {i + 1}. {m.question}
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5 mt-1.5 text-slate-700">
+                    {(m.options || []).map((opt, idx) => (
+                      <span key={idx}>
+                        {String.fromCharCode(65 + idx)}) {opt}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              <h4 className="font-bold text-indigo-700 text-sm pt-2">
+                Section B: Short Questions
+              </h4>
+              {(activeGenPaper.paperContent?.sectionB_short || []).map((q, i) => (
+                <div key={i} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex justify-between gap-2">
+                  <span>
+                    {i + 1}. {q.question}
+                  </span>
+                  <span className="font-semibold shrink-0">({q.marks} Marks)</span>
+                </div>
+              ))}
+
+              <h4 className="font-bold text-indigo-700 text-sm pt-2">
+                Section C: Long Questions
+              </h4>
+              {(activeGenPaper.paperContent?.sectionC_long || []).map((q, i) => (
+                <div key={i} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex justify-between gap-2">
+                  <span>
+                    {i + 1}. {q.question}
+                  </span>
+                  <span className="font-semibold shrink-0">({q.marks} Marks)</span>
+                </div>
+              ))}
             </div>
           </div>
         )}
