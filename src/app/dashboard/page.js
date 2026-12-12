@@ -10,9 +10,13 @@ import {
   Target,
   ArrowRight,
   User,
+  Award,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
-import { Card, Badge, ProgressBar } from '@/components/ui/uikit';
+import { Card, Badge, ProgressBar, Modal } from '@/components/ui/uikit';
+import GeneratedPaperView, {
+  LearningLevelBadge,
+} from '@/components/GeneratedPaperView';
 
 const quickModules = [
   { title: 'Recorded Lectures', href: '/lectures', icon: Video, note: 'Books, chapters & videos' },
@@ -26,6 +30,7 @@ export default function StudentDashboardPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [activeGenPaper, setActiveGenPaper] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -61,7 +66,16 @@ export default function StudentDashboardPage() {
     );
   }
 
-  const { user, profile, stats, recentQuizzes, recentLectures, weakTopics } = data;
+  const {
+    user,
+    profile,
+    stats,
+    recentQuizzes,
+    recentLectures,
+    weakTopics = [],
+    strongTopics = [],
+    publishedPapers = [],
+  } = data;
 
   return (
     <div className="space-y-6">
@@ -85,6 +99,7 @@ export default function StudentDashboardPage() {
               <Badge variant="success">
                 {profile?.educationLevel || 'Matric (SSC)'}
               </Badge>
+              <LearningLevelBadge level={stats.learningLevel} />
             </div>
             <h1 className="text-2xl font-bold text-slate-900">
               Welcome back, {user.fullName}
@@ -96,16 +111,37 @@ export default function StudentDashboardPage() {
           </div>
         </div>
 
-        <Link
-          href="/profile"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 self-start md:self-auto"
-        >
-          <User className="w-4 h-4" />
-          Edit Student Profile
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          <Link
+            href="/past-papers?tab=personalized"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-semibold text-white"
+          >
+            <Sparkles className="w-4 h-4" />
+            Personalized Paper
+          </Link>
+          <Link
+            href="/profile"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+          >
+            <User className="w-4 h-4" />
+            Edit Profile
+          </Link>
+        </div>
       </Card>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <Card className="p-4">
+          <p className="text-xs font-medium text-slate-500">Performance Score</p>
+          <div className="flex items-center gap-2 mt-1">
+            <p className="text-2xl font-bold text-emerald-600">
+              {stats.avgQuizScore}%
+            </p>
+            <LearningLevelBadge level={stats.learningLevel} />
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            {stats.completedQuizzes} Quizzes Completed
+          </p>
+        </Card>
         <Card className="p-4">
           <p className="text-xs font-medium text-slate-500">Lectures Watched</p>
           <p className="text-2xl font-bold text-slate-900 mt-1">
@@ -114,25 +150,22 @@ export default function StudentDashboardPage() {
           <p className="text-xs text-indigo-600 mt-1">Recorded Lectures</p>
         </Card>
         <Card className="p-4">
-          <p className="text-xs font-medium text-slate-500">Completed Quizzes</p>
+          <p className="text-xs font-medium text-slate-500">Strong vs Weak Topics</p>
           <p className="text-2xl font-bold text-slate-900 mt-1">
-            {stats.completedQuizzes}
+            <span className="text-emerald-600">{stats.strongTopicsCount || 0}</span>
+            {' / '}
+            <span className="text-rose-600">{stats.weakTopicsCount || 0}</span>
           </p>
-          <p className="text-xs text-slate-500 mt-1">AI Quizzes Taken</p>
+          <p className="text-xs text-slate-500 mt-1">Strong / Needs Focus</p>
         </Card>
         <Card className="p-4">
-          <p className="text-xs font-medium text-slate-500">Past Papers Analyzed</p>
+          <p className="text-xs font-medium text-slate-500">Teacher Papers</p>
           <p className="text-2xl font-bold text-slate-900 mt-1">
-            {stats.pastPapersAnalyzed}
+            {publishedPapers.length}
           </p>
-          <p className="text-xs text-slate-500 mt-1">Uploaded by You</p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-xs font-medium text-slate-500">Average Quiz Score</p>
-          <p className="text-2xl font-bold text-emerald-600 mt-1">
-            {stats.avgQuizScore}%
+          <p className="text-xs text-slate-500 mt-1">
+            {stats.personalizedPapersCount || 0} Personalized Created
           </p>
-          <p className="text-xs text-slate-500 mt-1">Overall Performance</p>
         </Card>
         <Card className="p-4 space-y-2">
           <div className="flex justify-between text-xs font-medium text-slate-500">
@@ -234,27 +267,47 @@ export default function StudentDashboardPage() {
 
         <Card className="p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-sm text-slate-900">Weakness Summary</h3>
+            <h3 className="font-bold text-sm text-slate-900">Strong vs Weak Topics</h3>
             <Link href="/weakness" className="text-xs text-indigo-600 font-semibold">
-              View All
+              Full Report
             </Link>
           </div>
-          {weakTopics.length === 0 ? (
+          {weakTopics.length === 0 && strongTopics.length === 0 ? (
             <p className="text-xs text-slate-500 py-4">
-              Complete an AI quiz to unlock personalized weakness detection.
+              Complete an AI quiz to unlock personalized strong/weak topic diagnostics.
             </p>
           ) : (
-            <div className="space-y-2.5">
-              {weakTopics.map((wt) => (
+            <div className="space-y-2">
+              {strongTopics.slice(0, 2).map((st) => (
+                <div
+                  key={st._id}
+                  className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-100 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {st.topic}
+                    </p>
+                    <p className="text-[11px] text-emerald-700">
+                      Strong • {st.subject}
+                    </p>
+                  </div>
+                  <span className="text-xs font-bold text-emerald-600 shrink-0">
+                    {st.accuracy}%
+                  </span>
+                </div>
+              ))}
+              {weakTopics.slice(0, 3).map((wt) => (
                 <div
                   key={wt._id}
-                  className="p-3 rounded-xl bg-rose-50/70 border border-rose-100 flex items-center justify-between gap-2"
+                  className="p-2.5 rounded-xl bg-rose-50/70 border border-rose-100 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-900 truncate">
                       {wt.topic}
                     </p>
-                    <p className="text-[11px] text-slate-600">{wt.subject}</p>
+                    <p className="text-[11px] text-rose-700">
+                      Needs Focus • {wt.subject}
+                    </p>
                   </div>
                   <span className="text-xs font-bold text-rose-600 shrink-0">
                     {wt.accuracy}%
@@ -263,14 +316,83 @@ export default function StudentDashboardPage() {
               ))}
             </div>
           )}
-          <Link
-            href="/weakness"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 pt-1"
-          >
-            Open Weakness Analysis <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
+          <div className="flex items-center justify-between pt-1">
+            <Link
+              href="/weakness"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600"
+            >
+              Weakness Analysis <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+            <Link
+              href="/past-papers?tab=personalized"
+              className="text-xs font-semibold text-emerald-700 hover:underline"
+            >
+              Personalized Paper →
+            </Link>
+          </div>
         </Card>
       </div>
+
+      {/* Published AI Practice Papers by Teachers */}
+      <Card className="p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
+            <Award className="w-5 h-5 text-indigo-600" />
+            Published AI Practice Papers (From Teachers)
+          </h2>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/past-papers?tab=case"
+              className="text-xs font-semibold text-indigo-600 hover:underline"
+            >
+              Open Case-Based Studio →
+            </Link>
+            <Badge variant="primary">{publishedPapers.length} Available</Badge>
+          </div>
+        </div>
+
+        {publishedPapers.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            No teacher AI practice papers published yet. You can generate your own syllabus-grounded papers anytime in AI Paper Studio!
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {publishedPapers.map((gp) => (
+              <div
+                key={gp._id}
+                className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    <Badge variant="primary">{gp.className}</Badge>
+                    <Badge variant="neutral">{gp.boardName}</Badge>
+                    <Badge variant="warning">{gp.category || 'BOARD_PATTERN'}</Badge>
+                    <Badge variant="success">{gp.totalMarks} Marks</Badge>
+                  </div>
+                  <h3 className="font-bold text-sm text-slate-900">{gp.title}</h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {gp.subjectName} • {gp.chapters} • {gp.timeAllowed}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setActiveGenPaper(gp)}
+                  className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                >
+                  Open Question Paper
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Modal
+        open={Boolean(activeGenPaper)}
+        onClose={() => setActiveGenPaper(null)}
+        title={activeGenPaper ? activeGenPaper.title : ''}
+      >
+        {activeGenPaper && <GeneratedPaperView paper={activeGenPaper} compact />}
+      </Modal>
     </div>
   );
 }

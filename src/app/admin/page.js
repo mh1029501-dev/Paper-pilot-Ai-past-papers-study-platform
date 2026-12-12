@@ -102,6 +102,8 @@ export default function AdminDashboardPage() {
     className: 'Class 9',
     boardName: 'FBISE',
     subjectName: 'Physics',
+    category: 'BOARD_PATTERN',
+    difficulty: 'MEDIUM',
     chapters: 'Chapters 1 to 4',
     totalMarks: 65,
     timeAllowed: '2 Hours 30 Mins',
@@ -112,6 +114,7 @@ export default function AdminDashboardPage() {
   });
   const [generatingPaper, setGeneratingPaper] = useState(false);
   const [draftPaper, setDraftPaper] = useState(null);
+  const [draftValidation, setDraftValidation] = useState(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [publishingPaper, setPublishingPaper] = useState(false);
 
@@ -300,13 +303,14 @@ export default function AdminDashboardPage() {
         body: JSON.stringify(genForm),
       });
       setDraftPaper(res.paperContent);
+      setDraftValidation(res.syllabusValidation || null);
       setDraftTitle(
         res.paperContent?.title ||
           `${genForm.className} ${genForm.subjectName} (${genForm.boardName}) AI Paper`
       );
       setNotice({
         type: 'success',
-        text: 'AI Paper generated! Review below and click Publish to Student Portal.',
+        text: 'Syllabus-grounded AI Paper generated! Review below and click Publish to Student Portal.',
       });
     } catch (err) {
       setNotice({ type: 'error', text: err.message });
@@ -325,6 +329,7 @@ export default function AdminDashboardPage() {
           ...genForm,
           title: draftTitle,
           paperContent: draftPaper,
+          syllabusValidation: draftValidation,
           isPublished: true,
         }),
       });
@@ -333,6 +338,7 @@ export default function AdminDashboardPage() {
         text: 'Paper published! Now visible on Student Dashboard.',
       });
       setDraftPaper(null);
+      setDraftValidation(null);
       await loadAll();
     } catch (err) {
       setNotice({ type: 'error', text: err.message });
@@ -1191,9 +1197,33 @@ export default function AdminDashboardPage() {
                             onChange={(e) =>
                               setGenForm({ ...genForm, chapters: e.target.value })
                             }
-                            placeholder="Chapters (e.g. Ch 1 to 3)"
+                            placeholder="Chapters (e.g. Ch 1 to 3 or All Chapters)"
                             className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                           />
+                          <select
+                            value={genForm.category}
+                            onChange={(e) =>
+                              setGenForm({ ...genForm, category: e.target.value })
+                            }
+                            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+                          >
+                            <option value="BOARD_PATTERN">Category: Board Pattern</option>
+                            <option value="SHORT_SYLLABUS">Category: Short Syllabus</option>
+                            <option value="CHAPTER_WISE">Category: Chapter-Wise</option>
+                            <option value="WEAK_TOPICS_FOCUS">Category: Weak Topics Focus</option>
+                            <option value="FULL_BOOK_MOCK">Category: Full Book Mock</option>
+                          </select>
+                          <select
+                            value={genForm.difficulty}
+                            onChange={(e) =>
+                              setGenForm({ ...genForm, difficulty: e.target.value })
+                            }
+                            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+                          >
+                            <option value="EASY">Difficulty: Easy</option>
+                            <option value="MEDIUM">Difficulty: Medium</option>
+                            <option value="HARD">Difficulty: Hard</option>
+                          </select>
                         </div>
 
                         <div className="grid grid-cols-3 gap-2.5">
@@ -1334,6 +1364,11 @@ export default function AdminDashboardPage() {
                                 <p className="text-slate-500">
                                   Options: {(m.options || []).join(' | ')}
                                 </p>
+                                {(m.chapter || m.topic) && (
+                                  <p className="text-[11px] text-indigo-600">
+                                    Syllabus Tag: {m.chapter} • {m.topic}
+                                  </p>
+                                )}
                               </div>
                             ))}
 
@@ -1342,7 +1377,7 @@ export default function AdminDashboardPage() {
                             </p>
                             {(draftPaper.sectionB_short || []).map((q, i) => (
                               <p key={i}>
-                                {i + 1}. {q.question} ({q.marks} Marks)
+                                {i + 1}. {q.question} ({q.marks} Marks){q.topic ? ` [${q.chapter} • ${q.topic}]` : ''}
                               </p>
                             ))}
 
@@ -1351,7 +1386,7 @@ export default function AdminDashboardPage() {
                             </p>
                             {(draftPaper.sectionC_long || []).map((q, i) => (
                               <p key={i}>
-                                {i + 1}. {q.question} ({q.marks} Marks)
+                                {i + 1}. {q.question} ({q.marks} Marks){q.topic ? ` [${q.chapter} • ${q.topic}]` : ''}
                               </p>
                             ))}
                           </div>

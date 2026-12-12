@@ -16,6 +16,7 @@ import {
 import { apiFetch } from '@/lib/apiclient';
 import { EDUCATION_BOARDS } from '@/data/mockdata';
 import { Card, Badge } from '@/components/ui/uikit';
+import { LearningLevelBadge } from '@/components/GeneratedPaperView';
 
 export default function QuizGeneratorPage() {
   const [curriculum, setCurriculum] = useState([]);
@@ -65,6 +66,7 @@ export default function QuizGeneratorPage() {
       if (params.get('subject')) setSubject(params.get('subject'));
       if (params.get('chapter')) setChapter(params.get('chapter'));
       if (params.get('topic')) setTopic(params.get('topic'));
+      if (params.get('difficulty')) setDifficulty(params.get('difficulty'));
     }
     loadQuizSetup();
   }, [loadQuizSetup]);
@@ -437,6 +439,7 @@ export default function QuizGeneratorPage() {
 
             <div>
               <p className="text-xs font-semibold text-indigo-600 mb-1">
+                {questions[currentIdx].chapter ? `${questions[currentIdx].chapter} • ` : ''}
                 {questions[currentIdx].topic || chapter} • {difficulty}
               </p>
               <h2 className="text-lg font-bold text-slate-900">
@@ -540,22 +543,55 @@ export default function QuizGeneratorPage() {
           <Card className="p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
-                <Badge variant="primary">
-                  {resultAttempt.className} • {resultAttempt.board} •{' '}
-                  {resultAttempt.subject}
-                </Badge>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="primary">
+                    {resultAttempt.className} • {resultAttempt.board} •{' '}
+                    {resultAttempt.subject}
+                  </Badge>
+                  <LearningLevelBadge level={resultAttempt.learningLevel} />
+                </div>
                 <h2 className="text-2xl font-bold text-slate-900 mt-2">
                   Quiz Saved! Score: {resultAttempt.score} /{' '}
                   {resultAttempt.totalMarks}
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Weakness Detection has been updated automatically from this quiz.
+                  Learning level &amp; topic-level analytics have been saved to MongoDB automatically.
                 </p>
               </div>
               <p className="text-3xl font-bold text-indigo-600">
                 {resultAttempt.percentage}%
               </p>
             </div>
+
+            {Array.isArray(resultAttempt.topicBreakdown) &&
+              resultAttempt.topicBreakdown.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+                  {resultAttempt.topicBreakdown.map((tb, i) => (
+                    <div
+                      key={i}
+                      className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <p className="font-bold text-slate-900">{tb.topic}</p>
+                        <p className="text-slate-500">
+                          {tb.chapter} ({tb.correct}/{tb.total})
+                        </p>
+                      </div>
+                      <Badge
+                        variant={
+                          tb.accuracy >= 80
+                            ? 'success'
+                            : tb.accuracy >= 50
+                              ? 'warning'
+                              : 'danger'
+                        }
+                      >
+                        {tb.accuracy}% • {tb.status}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
 
             <div className="flex flex-wrap gap-2.5">
               <button
@@ -571,6 +607,13 @@ export default function QuizGeneratorPage() {
               >
                 <Target className="w-3.5 h-3.5" />
                 View Weakness Report
+              </Link>
+              <Link
+                href="/past-papers?tab=personalized"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Generate Personalized Paper
               </Link>
             </div>
           </Card>
