@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  Youtube,
   Plus,
   Pencil,
   Trash2,
@@ -14,6 +13,19 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
+
+function YoutubeIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+    </svg>
+  );
+}
 
 const DEFAULT_CLASSES = ['Class 9', 'Class 10', 'Class 11', 'Class 12'];
 const DEFAULT_SUBJECTS = [
@@ -268,14 +280,13 @@ export default function AdminPlaylistsManager() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-        {/* Add / Edit YouTube Playlist Form */}
         <form
           onSubmit={handleSubmit}
           className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 space-y-4 h-fit shadow-sm"
         >
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Youtube className="w-5 h-5 text-red-600" />
+              <YoutubeIcon className="w-5 h-5 text-red-600" />
               {editingId ? 'Edit YouTube Playlist' : 'Add YouTube Playlist'}
             </h2>
             {editingId && (
@@ -417,7 +428,6 @@ export default function AdminPlaylistsManager() {
           </button>
         </form>
 
-        {/* All Added Playlists List */}
         <div className="lg:col-span-3 bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -474,7 +484,7 @@ export default function AdminPlaylistsManager() {
             </div>
           ) : filteredPlaylists.length === 0 ? (
             <div className="py-12 text-center space-y-2 border border-dashed border-slate-200 rounded-xl">
-              <Youtube className="w-8 h-8 text-slate-300 mx-auto" />
+              <YoutubeIcon className="w-8 h-8 text-slate-300 mx-auto" />
               <p className="text-sm font-semibold text-slate-700">
                 No playlists found
               </p>
