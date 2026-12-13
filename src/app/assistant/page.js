@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Bot,
   Send,
@@ -10,15 +10,19 @@ import {
   MessageSquare,
   Copy,
   Check,
+  BookOpen,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
 import { Card } from '@/components/ui/uikit';
 
+const ALLOWED_CLASSES = ['Class 9', 'Class 10', 'Class 11', 'Class 12'];
+
 const suggestedPrompts = [
-  'Explain this topic in simple words.',
-  'Give me board exam examples.',
-  'Explain this question step by step.',
-  'Summarize this chapter.',
+  'List all chapters of this book with chapter numbers.',
+  'Explain this chapter in easy Roman Urdu.',
+  'Give important board short questions with answers.',
+  'Solve an important numerical step by step.',
+  'Summarize the key formulas and definitions.',
 ];
 
 export default function AssistantPage() {
@@ -28,7 +32,7 @@ export default function AssistantPage() {
   const [context, setContext] = useState({
     className: 'Class 9',
     subject: 'Physics',
-    chapter: 'Kinematics',
+    chapter: 'All Chapters',
     topic: '',
   });
   const [input, setInput] = useState('');
@@ -36,6 +40,7 @@ export default function AssistantPage() {
   const [isTyping, setIsTyping] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
   const [error, setError] = useState('');
+  const messagesEndRef = useRef(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -43,7 +48,18 @@ export default function AssistantPage() {
         apiFetch('/assistant/sessions'),
         apiFetch('/lectures/curriculum'),
       ]);
-      setCurriculum(curr.classes || []);
+
+      const filteredClasses = (curr.classes || [])
+        .filter((c) => ALLOWED_CLASSES.includes(c.name))
+        .sort(
+          (a, b) =>
+            ALLOWED_CLASSES.indexOf(a.name) - ALLOWED_CLASSES.indexOf(b.name),
+        );
+
+      const finalClasses =
+        filteredClasses.length > 0 ? filteredClasses : curr.classes || [];
+      setCurriculum(finalClasses);
+
       if (Array.isArray(list) && list.length > 0) {
         setSessions(list);
         setActiveId((prev) => prev || list[0].id);
@@ -55,7 +71,7 @@ export default function AssistantPage() {
             title: 'New Study Chat',
             className: 'Class 9',
             subject: 'Physics',
-            chapter: '',
+            chapter: 'All Chapters',
             topic: '',
             messages: [
               {
@@ -63,37 +79,59 @@ export default function AssistantPage() {
                 role: 'assistant',
                 time: 'Now',
                 content:
-                  'Assalam-o-Alaikum! Select your Class, Book, Chapter, or Important Topic above and ask any board exam question. Your chat history is saved in MongoDB.',
+                  'Assalam-o-Alaikum! Upar se apni Class (9th–12th), Subject aur Chapter select karein aur apna sawal English, Urdu, ya Roman Urdu mein poochein — main bilkul aapke sawal ke mutabiq exact jawab doonga.',
               },
             ],
           },
         ]);
         setActiveId(starterId);
       }
+
+      return finalClasses;
     } catch (err) {
       setError(err.message);
+      return [];
     } finally {
       setLoadingHistory(false);
     }
   }, []);
 
   useEffect(() => {
+    let urlCls = '';
+    let urlSubj = '';
+    let urlCh = '';
+    let urlTop = '';
+
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const cls = params.get('className');
-      const subj = params.get('subject');
-      const ch = params.get('chapter');
-      const top = params.get('topic');
-      if (cls || subj || ch || top) {
-        setContext((prev) => ({
-          className: cls || prev.className,
-          subject: subj || prev.subject,
-          chapter: ch || prev.chapter,
-          topic: top || prev.topic,
-        }));
-      }
+      urlCls = params.get('className') || '';
+      urlSubj = params.get('subject') || '';
+      urlCh = params.get('chapter') || '';
+      urlTop = params.get('topic') || '';
     }
-    loadData();
+
+    loadData().then((classes) => {
+      if (!classes || classes.length === 0) return;
+      const clsObj =
+        classes.find((c) => c.name === (urlCls || 'Class 9')) || classes[0];
+      const bookObj =
+        clsObj?.books?.find((b) => b.name === (urlSubj || 'Physics')) ||
+        clsObj?.books?.[0];
+      const chMatch = urlCh
+        ? bookObj?.chapters?.find(
+            (ch) => ch.title.toLowerCase() === urlCh.toLowerCase(),
+          )
+        : null;
+
+      setContext({
+        className: clsObj?.name || 'Class 9',
+        subject: bookObj?.name || 'Physics',
+        chapter: chMatch
+          ? chMatch.title
+          : bookObj?.chapters?.[0]?.title || 'All Chapters',
+        topic: urlTop || '',
+      });
+    });
   }, [loadData]);
 
   const activeSession =
@@ -102,8 +140,49 @@ export default function AssistantPage() {
   const activeClassObj =
     curriculum.find((c) => c.name === context.className) || curriculum[0];
   const books = activeClassObj?.books || [];
-  const activeBookObj = books.find((b) => b.name === context.subject) || books[0];
+  const activeBookObj =
+    books.find((b) => b.name === context.subject) || books[0];
   const chapters = activeBookObj?.chapters || [];
+  const activeChapterObj = chapters.find((ch) => ch.title === context.chapter);
+  const topicSuggestions =
+    activeChapterObj?.importantTopics?.length > 0
+      ? activeChapterObj.importantTopics
+      : activeChapterObj?.topics || [];
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeSession?.messages?.length, isTyping]);
+
+  const handleClassChange = (nextClassName) => {
+    const nextClsObj =
+      curriculum.find((c) => c.name === nextClassName) || curriculum[0];
+    const nextBookObj = nextClsObj?.books?.[0];
+    setContext({
+      className: nextClassName,
+      subject: nextBookObj?.name || 'Physics',
+      chapter: nextBookObj?.chapters?.[0]?.title || 'All Chapters',
+      topic: '',
+    });
+  };
+
+  const handleSubjectChange = (nextSubjectName) => {
+    const nextBookObj =
+      books.find((b) => b.name === nextSubjectName) || books[0];
+    setContext({
+      className: context.className,
+      subject: nextSubjectName,
+      chapter: nextBookObj?.chapters?.[0]?.title || 'All Chapters',
+      topic: '',
+    });
+  };
+
+  const handleChapterChange = (nextChapter) => {
+    setContext({
+      ...context,
+      chapter: nextChapter,
+      topic: '',
+    });
+  };
 
   const createNewChat = () => {
     const newId = `session-${Date.now()}`;
@@ -116,7 +195,11 @@ export default function AssistantPage() {
           id: `welcome-${Date.now()}`,
           role: 'assistant',
           time: 'Now',
-          content: `Started new study session for ${context.className} ${context.subject}. Ask your question below!`,
+          content: `New study chat ready for ${context.className} ${context.subject}${
+            context.chapter && context.chapter !== 'All Chapters'
+              ? ` (${context.chapter})`
+              : ''
+          }. Apna sawal English, Urdu, ya Roman Urdu mein poochein!`,
         },
       ],
     };
@@ -162,9 +245,13 @@ export default function AssistantPage() {
     setSessions((prev) =>
       prev.map((s) =>
         s.id === currentSessionId
-          ? { ...s, messages: [...s.messages, tempUserMsg] }
-          : s
-      )
+          ? {
+              ...s,
+              title: `${context.className} ${context.subject}`,
+              messages: [...s.messages, tempUserMsg],
+            }
+          : s,
+      ),
     );
     setInput('');
     setIsTyping(true);
@@ -187,8 +274,8 @@ export default function AssistantPage() {
         prev.map((s) =>
           s.id === currentSessionId
             ? { ...s, messages: [...s.messages, res.reply] }
-            : s
-        )
+            : s,
+        ),
       );
     } catch (err) {
       setError(err.message || 'AI Assistant failed to respond.');
@@ -210,21 +297,22 @@ export default function AssistantPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
           <Bot className="w-6 h-6 text-indigo-600" />
-          AI Study Assistant (Live Gemini AI)
+          AI Study Assistant (Class 9th–12th Personal Tutor)
         </h1>
         <p className="text-sm text-slate-600 mt-1">
-          Real AI explanations tailored to your Class, Book, Chapter, and Important Topic.
+          Grounded in exact Class 9–12 chapters &amp; textbooks. Ask in English, Urdu, or Roman Urdu and get the exact answer format you need.
         </p>
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-medium">
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
           {error}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
-        <Card className="p-4 flex flex-col gap-3 h-fit lg:h-[640px]">
+        {/* Left Sidebar: Saved Chats */}
+        <Card className="p-4 flex flex-col gap-3 h-fit lg:h-[680px]">
           <button
             onClick={createNewChat}
             className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold py-2.5 rounded-xl"
@@ -273,61 +361,86 @@ export default function AssistantPage() {
           </div>
         </Card>
 
-        <Card className="lg:col-span-3 flex flex-col h-[640px] overflow-hidden">
-          <div className="p-3.5 border-b border-slate-100 bg-slate-50 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <select
-              value={context.className}
-              onChange={(e) =>
-                setContext({ ...context, className: e.target.value })
-              }
-              className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
-            >
-              {curriculum.map((c) => (
-                <option key={c.id} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+        {/* Main Chat Panel */}
+        <Card className="lg:col-span-3 flex flex-col h-[680px] overflow-hidden">
+          {/* Class -> Subject -> Chapter -> Topic Context Selectors */}
+          <div className="p-3.5 border-b border-slate-100 bg-slate-50 space-y-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <select
+                value={context.className}
+                onChange={(e) => handleClassChange(e.target.value)}
+                className="px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
+              >
+                {curriculum.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={context.subject}
-              onChange={(e) =>
-                setContext({ ...context, subject: e.target.value })
-              }
-              className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
-            >
-              {books.map((b) => (
-                <option key={b.id} value={b.name}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+              <select
+                value={context.subject}
+                onChange={(e) => handleSubjectChange(e.target.value)}
+                className="px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
+              >
+                {books.map((b) => (
+                  <option key={b.id} value={b.name}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={context.chapter}
-              onChange={(e) =>
-                setContext({ ...context, chapter: e.target.value })
-              }
-              className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
-            >
-              {chapters.map((ch) => (
-                <option key={ch.id} value={ch.title}>
-                  Ch {ch.number}: {ch.title}
+              <select
+                value={context.chapter}
+                onChange={(e) => handleChapterChange(e.target.value)}
+                className="px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
+              >
+                <option value="All Chapters">
+                  All Chapters ({chapters.length})
                 </option>
-              ))}
-            </select>
+                {chapters.map((ch) => (
+                  <option key={ch.id} value={ch.title}>
+                    Ch {ch.number}: {ch.title}
+                  </option>
+                ))}
+              </select>
 
-            <input
-              type="text"
-              value={context.topic}
-              onChange={(e) =>
-                setContext({ ...context, topic: e.target.value })
-              }
-              placeholder="Important Topic..."
-              className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
-            />
+              <input
+                type="text"
+                value={context.topic}
+                onChange={(e) =>
+                  setContext({ ...context, topic: e.target.value })
+                }
+                placeholder="Topic (optional)..."
+                className="px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+              />
+            </div>
+
+            {topicSuggestions.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <BookOpen className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                  Topics:
+                </span>
+                {topicSuggestions.slice(0, 7).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setContext({ ...context, topic: t })}
+                    className={`shrink-0 text-[11px] px-2.5 py-0.5 rounded-full border transition-colors ${
+                      context.topic === t
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
+          {/* Quick Prompts */}
           <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center gap-2 overflow-x-auto">
             <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
             {suggestedPrompts.map((p) => (
@@ -341,6 +454,7 @@ export default function AssistantPage() {
             ))}
           </div>
 
+          {/* Messages */}
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
             {(activeSession?.messages || []).map((msg) => (
               <div
@@ -350,7 +464,7 @@ export default function AssistantPage() {
                 }`}
               >
                 <div
-                  className={`max-w-[85%] sm:max-w-[78%] rounded-2xl px-4 py-3 text-sm whitespace-pre-line leading-relaxed ${
+                  className={`max-w-[85%] sm:max-w-[80%] rounded-2xl px-4 py-3 text-sm whitespace-pre-line leading-relaxed ${
                     msg.role === 'user'
                       ? 'bg-indigo-600 text-white rounded-br-none'
                       : 'bg-slate-100 text-slate-800 rounded-bl-none'
@@ -389,8 +503,10 @@ export default function AssistantPage() {
                 </div>
               </div>
             )}
+            <div ref={messagesEndRef} />
           </div>
 
+          {/* Input Bar */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -402,7 +518,7 @@ export default function AssistantPage() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={`Ask AI about ${context.subject}...`}
+              placeholder={`Ask about ${context.className} ${context.subject} (${context.chapter}) in English, Urdu, or Roman Urdu...`}
               className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <button
