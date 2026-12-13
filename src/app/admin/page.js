@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Shield,
@@ -19,39 +19,17 @@ import {
   ExternalLink,
   Plus,
   Edit3,
+  Layers,
   Upload,
-  ChevronDown,
-  ChevronUp,
-  ArrowUp,
-  ArrowDown,
-  FolderOpen,
-  Link2,
   CheckCircle2,
+  Clock,
   RefreshCw,
-  Image as ImageIcon,
-  PlayCircle,
-  BookMarked,
+  Eye,
 } from 'lucide-react';
-import {
-  apiFetch,
-  uploadFileDirectToCloudinary,
-} from '@/lib/apiclient';
+import { apiFetch, uploadFileDirectToCloudinary } from '@/lib/apiclient';
 import { useAuth } from '@/context/authcontext';
 import { Card, Badge } from '@/components/ui/uikit';
 import AdminPlaylistsManager from '@/components/AdminPlaylistsManager';
-
-function YoutubeIcon({ className = 'w-4 h-4' }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-    </svg>
-  );
-}
 
 const adminTabs = [
   { id: 'monitor', name: 'Daily Student Monitor', icon: Activity },
@@ -62,56 +40,11 @@ const adminTabs = [
   { id: 'students', name: 'Student Control', icon: Users },
 ];
 
-const emptyBookForm = {
-  id: '',
-  title: '',
-  bookType: 'NEW',
-  classId: '',
-  subjectId: '',
-  semester: 'Annual',
-  board: 'PTB',
-  academicYear: '2025-2026',
-  author: '',
-  edition: '',
-  description: '',
-  coverImageUrl: '',
-  pdfUrl: '',
-  cloudinaryPublicId: '',
-  originalFileName: '',
-  fileSizeBytes: 0,
-  fullPlaylistUrl: '',
-  fullPlaylistTitle: '',
-  isPublished: true,
-};
-
-const emptyChapterForm = {
-  id: '',
-  number: 1,
-  title: '',
-  description: '',
-  pageRange: '',
-  pdfUrl: '',
-  notesUrl: '',
-  videoLinks: [{ title: '', url: '', duration: '' }],
-  resources: [],
-  rawText: '',
-};
-
-const formatChapterNum = (num) => String(num || 0).padStart(2, '0');
-
-const formatFileSize = (bytes) => {
-  if (!bytes || bytes <= 0) return '';
-  const mb = bytes / (1024 * 1024);
-  if (mb >= 1) return `${mb.toFixed(2)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
-};
-
 export default function AdminDashboardPage() {
   const { user, logout } = useAuth();
   const [activeTab, setActiveTab] = useState('monitor');
   const [mobileMenu, setMobileMenu] = useState(false);
 
-  // Core Admin Data
   const [monitor, setMonitor] = useState(null);
   const [search, setSearch] = useState('');
   const [pastPapers, setPastPapers] = useState([]);
@@ -123,48 +56,52 @@ export default function AdminDashboardPage() {
     chapters: [],
     lectures: [],
   });
+  const [metaClasses, setMetaClasses] = useState([]);
+  const [booksList, setBooksList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState({ type: '', text: '' });
 
-  // ===== TAB 2: BOOKS & CHAPTER-WISE CMS STATE =====
-  const [booksMeta, setBooksMeta] = useState({ classes: [] });
-  const [books, setBooks] = useState([]);
-  const [booksLoading, setBooksLoading] = useState(false);
-  const [bookForm, setBookForm] = useState(emptyBookForm);
-  const [savingBook, setSavingBook] = useState(false);
-  const [pdfUploadProgress, setPdfUploadProgress] = useState(0);
-  const [uploadingBookPdf, setUploadingBookPdf] = useState(false);
-  const [uploadingCover, setUploadingCover] = useState(false);
-  const [extractingBookId, setExtractingBookId] = useState('');
-  const [confirmDeleteBookId, setConfirmDeleteBookId] = useState('');
-
-  // Book Library Filters
-  const [bookFilters, setBookFilters] = useState({
-    search: '',
+  // ===== TAB 2: BOOKS MANAGEMENT & AI CHAPTER ANALYSIS =====
+  const [bookFilterClass, setBookFilterClass] = useState('');
+  const [bookFilterSubject, setBookFilterSubject] = useState('');
+  const [bookForm, setBookForm] = useState({
+    id: '',
+    title: '',
+    author: '',
+    edition: '',
+    description: '',
     classId: '',
     subjectId: '',
-    bookType: '',
-    semester: '',
-    academicYear: '',
+    pdfUrl: '',
+    cloudinaryPublicId: '',
+    originalFileName: '',
+    fileSizeBytes: 0,
+    isPublished: true,
+  });
+  const [bookFile, setBookFile] = useState(null);
+  const [bookUploadPct, setBookUploadPct] = useState(0);
+  const [savingBook, setSavingBook] = useState(false);
+
+  // Selected Book -> Chapters & AI Analysis Manager
+  const [selectedBookDetail, setSelectedBookDetail] = useState(null);
+  const [selectedBookChapters, setSelectedBookChapters] = useState([]);
+  const [loadingChapters, setLoadingChapters] = useState(false);
+  const [extractingBookId, setExtractingBookId] = useState('');
+  const [analyzingChapterId, setAnalyzingChapterId] = useState('');
+  const [batchProgress, setBatchProgress] = useState('');
+  const [manualChapterForm, setManualChapterForm] = useState({
+    number: '',
+    title: '',
+    rawText: '',
   });
 
-  // Chapter-Wise Management State
-  const [selectedBook, setSelectedBook] = useState(null);
-  const [bookChapters, setBookChapters] = useState([]);
-  const [chaptersLoading, setChaptersLoading] = useState(false);
-  const [expandedChapterId, setExpandedChapterId] = useState('');
-  const [showChapterForm, setShowChapterForm] = useState(false);
-  const [chapterForm, setChapterForm] = useState(emptyChapterForm);
-  const [savingChapter, setSavingChapter] = useState(false);
-  const [uploadingChapterPdf, setUploadingChapterPdf] = useState(false);
-  const [chapterPdfProgress, setChapterPdfProgress] = useState(0);
-  const [reorderingChapters, setReorderingChapters] = useState(false);
-  const [confirmDeleteChapterId, setConfirmDeleteChapterId] = useState('');
-  const [analyzingChapterId, setAnalyzingChapterId] = useState('');
-
-  // AI Chapter Review & Approve Modal State
-  const [reviewModal, setReviewModal] = useState(null);
+  // Review / Edit / Approve Modal for AI Chapter Analysis
+  const [reviewChapter, setReviewChapter] = useState(null);
+  const [reviewDraft, setReviewDraft] = useState(null);
   const [savingReview, setSavingReview] = useState(false);
+
+  // ===== ACTIVE CLASSES MANAGEMENT =====
+  const [newClass, setNewClass] = useState({ name: '', subtitle: '', order: 5 });
 
   // ===== TAB 4: PAST PAPERS =====
   const [paperForm, setPaperForm] = useState({
@@ -201,32 +138,6 @@ export default function AdminDashboardPage() {
   const [draftTitle, setDraftTitle] = useState('');
   const [publishingPaper, setPublishingPaper] = useState(false);
 
-  const showNotice = useCallback((type, text) => {
-    setNotice({ type, text });
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  }, []);
-
-  const loadBooksData = useCallback(async () => {
-    setBooksLoading(true);
-    try {
-      const [metaRes, booksRes] = await Promise.all([
-        apiFetch('/books/meta'),
-        apiFetch('/books/admin'),
-      ]);
-      setBooksMeta(metaRes || { classes: [] });
-      setBooks(Array.isArray(booksRes?.books) ? booksRes.books : []);
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        text: err.message || 'Failed to load books catalog.',
-      });
-    } finally {
-      setBooksLoading(false);
-    }
-  }, []);
-
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
@@ -236,15 +147,15 @@ export default function AdminDashboardPage() {
           apiFetch('/admin/past-papers'),
           apiFetch('/admin/academics'),
           apiFetch('/admin/papers/generated'),
-          apiFetch('/books/meta'),
-          apiFetch('/books/admin'),
+          apiFetch('/books/meta').catch(() => ({ classes: [] })),
+          apiFetch('/books/admin').catch(() => ({ books: [] })),
         ]);
       setMonitor(mon);
       setPastPapers(Array.isArray(papers) ? papers : []);
       setAcademics(acad);
       setGeneratedPapers(Array.isArray(genList) ? genList : []);
-      setBooksMeta(metaRes || { classes: [] });
-      setBooks(Array.isArray(booksRes?.books) ? booksRes.books : []);
+      setMetaClasses(metaRes?.classes || []);
+      setBooksList(booksRes?.books || []);
     } catch (err) {
       setNotice({
         type: 'error',
@@ -259,556 +170,360 @@ export default function AdminDashboardPage() {
     loadAll();
   }, [loadAll]);
 
-  // Derived Book dropdowns & filters
-  const subjectsForBookClass = useMemo(() => {
-    const cls = (booksMeta.classes || []).find((c) => c.id === bookForm.classId);
-    return cls ? cls.subjects || [] : [];
-  }, [booksMeta.classes, bookForm.classId]);
-
-  const subjectsForBookFilterClass = useMemo(() => {
-    if (!bookFilters.classId) {
-      const map = new Map();
-      (booksMeta.classes || []).forEach((c) =>
-        (c.subjects || []).forEach((s) => map.set(s.id, `${c.name} • ${s.name}`))
-      );
-      return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
-    }
-    const cls = (booksMeta.classes || []).find(
-      (c) => c.id === bookFilters.classId
-    );
-    return (cls?.subjects || []).map((s) => ({ id: s.id, label: s.name }));
-  }, [booksMeta.classes, bookFilters.classId]);
-
-  const uniqueSemesters = useMemo(() => {
-    const set = new Set(
-      books.map((b) => (b.semester || '').trim()).filter(Boolean)
-    );
-    return Array.from(set).sort();
-  }, [books]);
-
-  const uniqueAcademicYears = useMemo(() => {
-    const set = new Set(
-      books.map((b) => (b.academicYear || '').trim()).filter(Boolean)
-    );
-    return Array.from(set).sort().reverse();
-  }, [books]);
-
-  const filteredBooks = useMemo(() => {
-    return books.filter((b) => {
-      if (bookFilters.classId && b.classId !== bookFilters.classId) return false;
-      if (bookFilters.subjectId && b.subjectId !== bookFilters.subjectId)
-        return false;
-      if (bookFilters.bookType && (b.bookType || 'NEW') !== bookFilters.bookType)
-        return false;
-      if (bookFilters.semester && (b.semester || '') !== bookFilters.semester)
-        return false;
-      if (
-        bookFilters.academicYear &&
-        (b.academicYear || '') !== bookFilters.academicYear
-      )
-        return false;
-      if (bookFilters.search.trim()) {
-        const q = bookFilters.search.trim().toLowerCase();
-        const hay = `${b.title} ${b.subjectName} ${b.className} ${b.board || ''} ${b.semester || ''} ${b.academicYear || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [books, bookFilters]);
-
-  // ===== BOOK HANDLERS =====
-  const handleBookCoverUpload = async (file) => {
-    if (!file) return;
-    setUploadingCover(true);
-    setNotice({ type: '', text: '' });
+  const loadBookChapters = async (bookId) => {
+    setLoadingChapters(true);
     try {
-      const uploaded = await uploadFileDirectToCloudinary(file, {
-        folder: 'paperpilot/covers',
-        resourceType: 'image',
-      });
-      setBookForm((prev) => ({ ...prev, coverImageUrl: uploaded.url }));
-      showNotice('success', 'Book cover image uploaded successfully.');
+      const res = await apiFetch(`/books/admin/${bookId}/chapters`);
+      setSelectedBookDetail(res.book);
+      setSelectedBookChapters(res.chapters || []);
     } catch (err) {
-      showNotice('error', err.message || 'Cover image upload failed.');
+      setNotice({ type: 'error', text: err.message });
     } finally {
-      setUploadingCover(false);
+      setLoadingChapters(false);
     }
   };
 
-  const handleBookPdfUpload = async (file) => {
-    if (!file) return;
-    setUploadingBookPdf(true);
-    setPdfUploadProgress(1);
-    setNotice({ type: '', text: '' });
-    try {
-      const uploaded = await uploadFileDirectToCloudinary(file, {
-        folder: 'paperpilot/books',
-        resourceType: 'raw',
-        onProgress: (pct) => setPdfUploadProgress(pct),
-      });
-      setBookForm((prev) => ({
-        ...prev,
-        pdfUrl: uploaded.url,
-        cloudinaryPublicId: uploaded.publicId || '',
-        originalFileName: uploaded.originalFilename || file.name,
-        fileSizeBytes: uploaded.bytes || file.size,
-      }));
-      showNotice(
-        'success',
-        `Book PDF uploaded (${formatFileSize(uploaded.bytes || file.size)})! Now click Save Book.`
-      );
-    } catch (err) {
-      showNotice('error', err.message || 'Book PDF upload failed.');
-    } finally {
-      setUploadingBookPdf(false);
-    }
+  // ===== BOOKS CRUD + PDF DIRECT CLOUD UPLOAD =====
+  const resetBookForm = () => {
+    setBookForm({
+      id: '',
+      title: '',
+      author: '',
+      edition: '',
+      description: '',
+      classId: '',
+      subjectId: '',
+      pdfUrl: '',
+      cloudinaryPublicId: '',
+      originalFileName: '',
+      fileSizeBytes: 0,
+      isPublished: true,
+    });
+    setBookFile(null);
+    setBookUploadPct(0);
   };
 
   const handleSaveBook = async (e) => {
     e.preventDefault();
     setNotice({ type: '', text: '' });
-    if (!bookForm.title.trim() || !bookForm.classId || !bookForm.subjectId) {
-      showNotice('error', 'Book Title, Class, and Subject are required.');
+
+    if (!bookForm.classId || !bookForm.subjectId || !bookForm.title.trim()) {
+      setNotice({
+        type: 'error',
+        text: 'Please select Class, Subject, and enter a Book Title.',
+      });
+      return;
+    }
+
+    if (!bookFile && !bookForm.pdfUrl.trim()) {
+      setNotice({
+        type: 'error',
+        text: 'Please choose a PDF file to upload OR paste a direct PDF URL.',
+      });
       return;
     }
 
     setSavingBook(true);
+    setBookUploadPct(0);
+
     try {
+      let pdfUrl = bookForm.pdfUrl.trim();
+      let cloudinaryPublicId = bookForm.cloudinaryPublicId || '';
+      let originalFileName = bookForm.originalFileName || '';
+      let fileSizeBytes = bookForm.fileSizeBytes || 0;
+
+      if (bookFile) {
+        const uploaded = await uploadFileDirectToCloudinary(bookFile, {
+          folder: 'paperpilot/books',
+          onProgress: (pct) => setBookUploadPct(pct),
+        });
+        pdfUrl = uploaded.url;
+        cloudinaryPublicId = uploaded.publicId;
+        originalFileName = uploaded.originalFilename || bookFile.name;
+        fileSizeBytes = uploaded.bytes;
+      }
+
       const payload = {
         title: bookForm.title.trim(),
-        bookType: bookForm.bookType || 'NEW',
-        classId: bookForm.classId,
-        subjectId: bookForm.subjectId,
-        semester: bookForm.semester.trim(),
-        board: bookForm.board.trim(),
-        academicYear: bookForm.academicYear.trim(),
         author: bookForm.author.trim(),
         edition: bookForm.edition.trim(),
         description: bookForm.description.trim(),
-        coverImageUrl: bookForm.coverImageUrl.trim(),
-        pdfUrl: bookForm.pdfUrl.trim(),
-        cloudinaryPublicId: bookForm.cloudinaryPublicId || '',
-        originalFileName: bookForm.originalFileName || '',
-        fileSizeBytes: Number(bookForm.fileSizeBytes || 0),
-        fullPlaylistUrl: bookForm.fullPlaylistUrl.trim(),
-        fullPlaylistTitle: bookForm.fullPlaylistTitle.trim(),
-        isPublished: Boolean(bookForm.isPublished),
+        classId: bookForm.classId,
+        subjectId: bookForm.subjectId,
+        pdfUrl,
+        cloudinaryPublicId,
+        originalFileName,
+        fileSizeBytes,
+        isPublished: bookForm.isPublished,
       };
 
+      let savedBookId = bookForm.id;
       if (bookForm.id) {
         await apiFetch(`/books/admin/${bookForm.id}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
         });
-        showNotice('success', `Book "${payload.title}" updated successfully!`);
+        setNotice({ type: 'success', text: 'Book updated successfully!' });
       } else {
-        await apiFetch('/books/admin', {
+        const created = await apiFetch('/books/admin', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        showNotice(
-          'success',
-          `Book "${payload.title}" created! Click "Manage Chapters" to add chapters & resources.`
-        );
+        savedBookId = created?.book?._id;
+        setNotice({
+          type: 'success',
+          text: 'Book PDF uploaded! Click "Extract Chapters" to extract chapters & run AI analysis.',
+        });
       }
 
-      setBookForm(emptyBookForm);
-      setPdfUploadProgress(0);
-      await loadBooksData();
-      if (selectedBook && bookForm.id === selectedBook.id) {
-        await openManageChapters(selectedBook.id);
+      resetBookForm();
+      await loadAll();
+      if (savedBookId) {
+        await loadBookChapters(savedBookId);
       }
     } catch (err) {
-      showNotice('error', err.message || 'Failed to save book.');
+      setNotice({ type: 'error', text: err.message || 'Book save failed.' });
     } finally {
       setSavingBook(false);
+      setBookUploadPct(0);
     }
   };
 
-  const handleEditBook = (book) => {
-    setBookForm({
-      id: book.id,
-      title: book.title || '',
-      bookType: book.bookType || 'NEW',
-      classId: book.classId || '',
-      subjectId: book.subjectId || '',
-      semester: book.semester || 'Annual',
-      board: book.board || 'PTB',
-      academicYear: book.academicYear || '',
-      author: book.author || '',
-      edition: book.edition || '',
-      description: book.description || '',
-      coverImageUrl: book.coverImageUrl || '',
-      pdfUrl: book.pdfUrl || '',
-      cloudinaryPublicId: book.cloudinaryPublicId || '',
-      originalFileName: book.originalFileName || '',
-      fileSizeBytes: book.fileSizeBytes || 0,
-      fullPlaylistUrl: book.fullPlaylistUrl || '',
-      fullPlaylistTitle: book.fullPlaylistTitle || '',
-      isPublished: book.isPublished !== false,
-    });
-    setPdfUploadProgress(0);
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  };
-
-  const handleDeleteBook = async (bookId) => {
+  const handleDeleteBook = async (id) => {
+    if (!window.confirm('Delete this uploaded book?')) return;
     try {
-      await apiFetch(`/books/admin/${bookId}`, { method: 'DELETE' });
-      setConfirmDeleteBookId('');
-      if (selectedBook?.id === bookId) {
-        setSelectedBook(null);
-        setBookChapters([]);
+      await apiFetch(`/books/admin/${id}`, { method: 'DELETE' });
+      if (selectedBookDetail?.id === id) {
+        setSelectedBookDetail(null);
+        setSelectedBookChapters([]);
       }
-      showNotice('success', 'Book deleted successfully.');
-      await loadBooksData();
+      setNotice({ type: 'success', text: 'Book deleted.' });
+      await loadAll();
     } catch (err) {
-      showNotice('error', err.message || 'Failed to delete book.');
+      setNotice({ type: 'error', text: err.message });
     }
   };
 
-  const handleExtractChapters = async (book) => {
-    setExtractingBookId(book.id);
+  const handleExtractChapters = async (bookId) => {
+    setExtractingBookId(bookId);
     setNotice({ type: '', text: '' });
     try {
-      const res = await apiFetch(`/books/admin/${book.id}/extract-chapters`, {
+      const res = await apiFetch(`/books/admin/${bookId}/extract-chapters`, {
         method: 'POST',
       });
-      showNotice(
-        res.ok === false ? 'error' : 'success',
-        res.message || 'Chapter extraction completed!'
-      );
-      await loadBooksData();
-      if (selectedBook?.id === book.id) {
-        await openManageChapters(book.id);
-      }
+      setNotice({
+        type: res.ok ? 'success' : 'error',
+        text: res.warning ? `${res.message} (${res.warning})` : res.message,
+      });
+      await loadAll();
+      await loadBookChapters(bookId);
     } catch (err) {
-      showNotice('error', err.message || 'Chapter extraction failed.');
+      setNotice({ type: 'error', text: err.message });
     } finally {
       setExtractingBookId('');
     }
   };
 
-  // ===== CHAPTER-WISE MANAGEMENT HANDLERS =====
-  const openManageChapters = async (bookId) => {
-    setChaptersLoading(true);
-    setShowChapterForm(false);
-    setConfirmDeleteChapterId('');
-    try {
-      const res = await apiFetch(`/books/admin/${bookId}/chapters`);
-      setSelectedBook(res.book);
-      const list = Array.isArray(res.chapters) ? res.chapters : [];
-      setBookChapters(list);
-      if (list.length > 0 && !expandedChapterId) {
-        setExpandedChapterId(list[0].id);
-      }
-    } catch (err) {
-      showNotice('error', err.message || 'Failed to load book chapters.');
-    } finally {
-      setChaptersLoading(false);
-    }
-  };
-
-  const openNewChapterForm = () => {
-    const nextNum =
-      bookChapters.length > 0
-        ? Math.max(...bookChapters.map((c) => Number(c.number || 0))) + 1
-        : 1;
-    setChapterForm({
-      ...emptyChapterForm,
-      number: nextNum,
-      videoLinks: [{ title: '', url: '', duration: '' }],
-      resources: [],
-    });
-    setChapterPdfProgress(0);
-    setShowChapterForm(true);
-  };
-
-  const openEditChapterForm = (ch) => {
-    setChapterForm({
-      id: ch.id,
-      number: ch.number || 1,
-      title: ch.title || '',
-      description: ch.description || ch.overview || '',
-      pageRange: ch.pageRange || '',
-      pdfUrl: ch.pdfUrl || '',
-      notesUrl: ch.notesUrl || '',
-      videoLinks:
-        Array.isArray(ch.videoLinks) && ch.videoLinks.length > 0
-          ? ch.videoLinks.map((v) => ({
-              title: v.title || '',
-              url: v.url || '',
-              duration: v.duration || '',
-            }))
-          : [{ title: '', url: '', duration: '' }],
-      resources: Array.isArray(ch.resources)
-        ? ch.resources.map((r) => ({
-            title: r.title || '',
-            url: r.url || '',
-            type: r.type || 'PDF',
-          }))
-        : [],
-      rawText: ch.rawText || '',
-    });
-    setChapterPdfProgress(0);
-    setShowChapterForm(true);
-  };
-
-  const handleChapterPdfUpload = async (file) => {
-    if (!file) return;
-    setUploadingChapterPdf(true);
-    setChapterPdfProgress(1);
-    try {
-      const uploaded = await uploadFileDirectToCloudinary(file, {
-        folder: 'paperpilot/chapters',
-        resourceType: 'raw',
-        onProgress: (pct) => setChapterPdfProgress(pct),
-      });
-      setChapterForm((prev) => ({ ...prev, pdfUrl: uploaded.url }));
-      showNotice('success', 'Chapter PDF uploaded! Click Save Chapter.');
-    } catch (err) {
-      showNotice('error', err.message || 'Chapter PDF upload failed.');
-    } finally {
-      setUploadingChapterPdf(false);
-    }
-  };
-
-  const handleSaveChapter = async (e) => {
+  const handleAddManualChapter = async (e) => {
     e.preventDefault();
-    if (!selectedBook?.id) return;
-    if (!chapterForm.title.trim()) {
-      showNotice('error', 'Chapter Title is required.');
-      return;
-    }
-
-    setSavingChapter(true);
+    if (!selectedBookDetail?.id || !manualChapterForm.title.trim()) return;
     try {
-      const payload = {
-        number: Number(chapterForm.number || 1),
-        title: chapterForm.title.trim(),
-        description: chapterForm.description.trim(),
-        pageRange: chapterForm.pageRange.trim(),
-        pdfUrl: chapterForm.pdfUrl.trim(),
-        notesUrl: chapterForm.notesUrl.trim(),
-        videoLinks: (chapterForm.videoLinks || []).filter(
-          (v) => v.url && v.url.trim()
-        ),
-        resources: (chapterForm.resources || []).filter(
-          (r) => r.url && r.url.trim()
-        ),
-        rawText: chapterForm.rawText || '',
-      };
-
-      if (chapterForm.id) {
-        await apiFetch(
-          `/books/admin/${selectedBook.id}/chapters/${chapterForm.id}`,
-          {
-            method: 'PUT',
-            body: JSON.stringify(payload),
-          }
-        );
-        showNotice(
-          'success',
-          `Chapter ${formatChapterNum(payload.number)} updated successfully!`
-        );
-      } else {
-        await apiFetch(`/books/admin/${selectedBook.id}/chapters`, {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        showNotice(
-          'success',
-          `Chapter ${formatChapterNum(payload.number)} added to "${selectedBook.title}"!`
-        );
-      }
-
-      setShowChapterForm(false);
-      setChapterForm(emptyChapterForm);
-      await openManageChapters(selectedBook.id);
-      await loadBooksData();
-    } catch (err) {
-      showNotice('error', err.message || 'Failed to save chapter.');
-    } finally {
-      setSavingChapter(false);
-    }
-  };
-
-  const handleDeleteChapter = async (chapterId) => {
-    if (!selectedBook?.id) return;
-    try {
-      await apiFetch(`/books/admin/${selectedBook.id}/chapters/${chapterId}`, {
-        method: 'DELETE',
-      });
-      setConfirmDeleteChapterId('');
-      showNotice('success', 'Chapter deleted.');
-      await openManageChapters(selectedBook.id);
-      await loadBooksData();
-    } catch (err) {
-      showNotice('error', err.message || 'Failed to delete chapter.');
-    }
-  };
-
-  const handleMoveChapter = async (index, direction) => {
-    if (!selectedBook?.id) return;
-    const targetIndex = index + direction;
-    if (targetIndex < 0 || targetIndex >= bookChapters.length) return;
-
-    const updated = [...bookChapters];
-    const [moved] = updated.splice(index, 1);
-    updated.splice(targetIndex, 0, moved);
-    setBookChapters(updated);
-
-    setReorderingChapters(true);
-    try {
-      await apiFetch(`/books/admin/${selectedBook.id}/chapters/reorder`, {
-        method: 'PATCH',
+      await apiFetch(`/books/admin/${selectedBookDetail.id}/chapters`, {
+        method: 'POST',
         body: JSON.stringify({
-          orderedChapterIds: updated.map((c) => c.id),
+          number: manualChapterForm.number
+            ? Number(manualChapterForm.number)
+            : undefined,
+          title: manualChapterForm.title,
+          rawText: manualChapterForm.rawText,
         }),
       });
-      showNotice('success', 'Chapter order saved!');
-      await openManageChapters(selectedBook.id);
+      setManualChapterForm({ number: '', title: '', rawText: '' });
+      setNotice({ type: 'success', text: 'Chapter added to book.' });
+      await loadBookChapters(selectedBookDetail.id);
+      await loadAll();
     } catch (err) {
-      showNotice('error', err.message || 'Failed to reorder chapters.');
-      await openManageChapters(selectedBook.id);
-    } finally {
-      setReorderingChapters(false);
+      setNotice({ type: 'error', text: err.message });
     }
   };
 
-  const handleAnalyzeChapter = async (chapterId, force = false) => {
-    if (!selectedBook?.id) return;
+  const handleAnalyzeSingleChapter = async (bookId, chapterId, force = false) => {
     setAnalyzingChapterId(chapterId);
+    setNotice({ type: '', text: '' });
     try {
       const res = await apiFetch(
-        `/books/admin/${selectedBook.id}/chapters/${chapterId}/analyze`,
+        `/books/admin/${bookId}/chapters/${chapterId}/analyze`,
         {
           method: 'POST',
           body: JSON.stringify({ force }),
         }
       );
-      showNotice('success', res.message || 'AI Analysis generated!');
-      await openManageChapters(selectedBook.id);
-      await loadBooksData();
+      setNotice({ type: 'success', text: res.message });
+      await loadBookChapters(bookId);
+      await loadAll();
     } catch (err) {
-      showNotice('error', err.message || 'AI analysis failed.');
+      setNotice({ type: 'error', text: err.message });
     } finally {
       setAnalyzingChapterId('');
     }
   };
 
-  const openAiReviewModal = (ch) => {
-    setReviewModal({
-      chapterId: ch.id,
-      number: ch.number,
-      title: ch.title || '',
-      overview: ch.overview || ch.aiAnalysis?.overview || '',
-      rawText: ch.rawText || '',
-      isAnalysisPublished: Boolean(ch.isAnalysisPublished),
-      aiAnalysisJson: JSON.stringify(ch.aiAnalysis || {}, null, 2),
-    });
-  };
-
-  const handleSaveAiReview = async (approve) => {
-    if (!selectedBook?.id || !reviewModal) return;
-    let parsedAi = null;
-    try {
-      parsedAi = reviewModal.aiAnalysisJson.trim()
-        ? JSON.parse(reviewModal.aiAnalysisJson)
-        : null;
-    } catch {
-      showNotice(
-        'error',
-        'AI Analysis JSON has a syntax error. Please check quotes/commas.'
-      );
+  const handleAnalyzeAllPendingChapters = async () => {
+    if (!selectedBookDetail?.id) return;
+    const pending = selectedBookChapters.filter(
+      (c) => c.analysisStatus === 'PENDING' || !c.aiAnalysis
+    );
+    if (pending.length === 0) {
+      setNotice({
+        type: 'success',
+        text: 'All chapters already have AI analysis saved in the database!',
+      });
       return;
     }
 
+    for (let i = 0; i < pending.length; i++) {
+      const ch = pending[i];
+      setBatchProgress(
+        `Analyzing Chapter ${ch.number}: ${ch.title} (${i + 1} of ${pending.length})...`
+      );
+      setAnalyzingChapterId(ch.id);
+      try {
+        await apiFetch(
+          `/books/admin/${selectedBookDetail.id}/chapters/${ch.id}/analyze`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ force: false }),
+          }
+        );
+      } catch (err) {
+        setNotice({
+          type: 'error',
+          text: `Stopped at Chapter ${ch.number}: ${err.message}`,
+        });
+        break;
+      }
+    }
+
+    setBatchProgress('');
+    setAnalyzingChapterId('');
+    setNotice({
+      type: 'success',
+      text: 'Batch AI chapter analysis finished! Review and approve chapters below to publish for students.',
+    });
+    await loadBookChapters(selectedBookDetail.id);
+    await loadAll();
+  };
+
+  const openReviewModal = (ch) => {
+    setReviewChapter(ch);
+    const a = ch.aiAnalysis || {};
+    setReviewDraft({
+      title: ch.title || '',
+      rawText: ch.rawText || '',
+      overview: a.overview || ch.overview || '',
+      importantTopicsText: (a.importantTopics || ch.importantTopics || []).join(
+        '\n'
+      ),
+      keyConceptsText: (a.keyConcepts || []).join('\n'),
+      shortQuestions: Array.isArray(a.shortQuestions) ? a.shortQuestions : [],
+      longQuestions: Array.isArray(a.longQuestions) ? a.longQuestions : [],
+      mcqs: Array.isArray(a.mcqs) ? a.mcqs : [],
+      definitions: Array.isArray(a.definitions) ? a.definitions : [],
+      examPrepMaterial: a.examPrepMaterial || '',
+    });
+  };
+
+  const handleSaveChapterReview = async (approveAndPublish) => {
+    if (!selectedBookDetail?.id || !reviewChapter || !reviewDraft) return;
     setSavingReview(true);
     try {
+      const aiAnalysis = {
+        overview: reviewDraft.overview,
+        importantTopics: reviewDraft.importantTopicsText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        keyConcepts: reviewDraft.keyConceptsText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        shortQuestions: reviewDraft.shortQuestions,
+        longQuestions: reviewDraft.longQuestions,
+        mcqs: reviewDraft.mcqs,
+        definitions: reviewDraft.definitions,
+        examPrepMaterial: reviewDraft.examPrepMaterial,
+      };
+
       await apiFetch(
-        `/books/admin/${selectedBook.id}/chapters/${reviewModal.chapterId}/analysis`,
+        `/books/admin/${selectedBookDetail.id}/chapters/${reviewChapter.id}/analysis`,
         {
           method: 'PATCH',
           body: JSON.stringify({
-            title: reviewModal.title,
-            overview: reviewModal.overview,
-            rawText: reviewModal.rawText,
-            aiAnalysis: parsedAi,
-            approve,
-            isAnalysisPublished: approve ? true : reviewModal.isAnalysisPublished,
+            title: reviewDraft.title,
+            rawText: reviewDraft.rawText,
+            overview: reviewDraft.overview,
+            aiAnalysis,
+            approve: approveAndPublish === true,
+            isAnalysisPublished:
+              approveAndPublish === true
+                ? true
+                : approveAndPublish === 'UNPUBLISH'
+                ? false
+                : reviewChapter.isAnalysisPublished,
           }),
         }
       );
-      showNotice(
-        'success',
-        approve
-          ? 'Chapter AI Study Material approved & published to Students!'
-          : 'Chapter AI draft saved.'
-      );
-      setReviewModal(null);
-      await openManageChapters(selectedBook.id);
-      await loadBooksData();
+
+      setNotice({
+        type: 'success',
+        text:
+          approveAndPublish === true
+            ? `Chapter ${reviewChapter.number} approved & published for students!`
+            : approveAndPublish === 'UNPUBLISH'
+            ? `Chapter ${reviewChapter.number} unpublished.`
+            : `Chapter ${reviewChapter.number} draft saved.`,
+      });
+      setReviewChapter(null);
+      setReviewDraft(null);
+      await loadBookChapters(selectedBookDetail.id);
+      await loadAll();
     } catch (err) {
-      showNotice('error', err.message || 'Failed to save chapter review.');
+      setNotice({ type: 'error', text: err.message });
     } finally {
       setSavingReview(false);
     }
   };
 
-  // Video & Resource Array Helpers for Chapter Form
-  const addVideoRow = () => {
-    setChapterForm((prev) => ({
-      ...prev,
-      videoLinks: [...prev.videoLinks, { title: '', url: '', duration: '' }],
-    }));
+  // ===== ACTIVE CLASSES =====
+  const handleAddClass = async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/admin/classes', {
+        method: 'POST',
+        body: JSON.stringify(newClass),
+      });
+      setNewClass({ name: '', subtitle: '', order: 5 });
+      setNotice({ type: 'success', text: 'Class added successfully.' });
+      await loadAll();
+    } catch (err) {
+      setNotice({ type: 'error', text: err.message });
+    }
   };
 
-  const updateVideoRow = (idx, field, value) => {
-    setChapterForm((prev) => ({
-      ...prev,
-      videoLinks: prev.videoLinks.map((v, i) =>
-        i === idx ? { ...v, [field]: value } : v
-      ),
-    }));
+  const handleDeleteClass = async (id) => {
+    try {
+      await apiFetch(`/admin/classes/${id}`, { method: 'DELETE' });
+      await loadAll();
+    } catch (err) {
+      setNotice({ type: 'error', text: err.message });
+    }
   };
 
-  const removeVideoRow = (idx) => {
-    setChapterForm((prev) => ({
-      ...prev,
-      videoLinks: prev.videoLinks.filter((_, i) => i !== idx),
-    }));
-  };
-
-  const addResourceRow = () => {
-    setChapterForm((prev) => ({
-      ...prev,
-      resources: [...prev.resources, { title: '', type: 'PDF', url: '' }],
-    }));
-  };
-
-  const updateResourceRow = (idx, field, value) => {
-    setChapterForm((prev) => ({
-      ...prev,
-      resources: prev.resources.map((r, i) =>
-        i === idx ? { ...r, [field]: value } : r
-      ),
-    }));
-  };
-
-  const removeResourceRow = (idx) => {
-    setChapterForm((prev) => ({
-      ...prev,
-      resources: prev.resources.filter((_, i) => i !== idx),
-    }));
-  };
-
-  // ===== PAST PAPERS / AI PAPERS / STUDENTS HANDLERS (EXISTING) =====
+  // ===== PAST PAPERS & AI PAPER GENERATOR =====
   const handleUploadPaper = async (e) => {
     e.preventDefault();
     if (!paperFile) {
-      showNotice('error', 'Select a PDF or image file first.');
+      setNotice({ type: 'error', text: 'Select a PDF or image file first.' });
       return;
     }
     setUploadingPaper(true);
@@ -817,15 +532,15 @@ export default function AdminDashboardPage() {
       fd.append('file', paperFile);
       Object.entries(paperForm).forEach(([k, v]) => fd.append(k, String(v)));
       await apiFetch('/admin/past-papers', { method: 'POST', body: fd });
-      showNotice(
-        'success',
-        `Past paper (${paperForm.examYear}) uploaded & analyzed automatically by AI!`
-      );
+      setNotice({
+        type: 'success',
+        text: `Past paper (${paperForm.examYear}) uploaded & analyzed automatically by AI!`,
+      });
       setPaperFile(null);
       setPaperForm((p) => ({ ...p, title: '' }));
       await loadAll();
     } catch (err) {
-      showNotice('error', err.message);
+      setNotice({ type: 'error', text: err.message });
     } finally {
       setUploadingPaper(false);
     }
@@ -836,7 +551,7 @@ export default function AdminDashboardPage() {
       await apiFetch(`/admin/past-papers/${id}`, { method: 'DELETE' });
       await loadAll();
     } catch (err) {
-      showNotice('error', err.message);
+      setNotice({ type: 'error', text: err.message });
     }
   };
 
@@ -855,12 +570,12 @@ export default function AdminDashboardPage() {
         res.paperContent?.title ||
           `${genForm.className} ${genForm.subjectName} (${genForm.boardName}) AI Paper`
       );
-      showNotice(
-        'success',
-        'Syllabus-grounded AI Paper generated! Review below and click Publish to Student Portal.'
-      );
+      setNotice({
+        type: 'success',
+        text: 'Syllabus-grounded AI Paper generated! Review below and click Publish to Student Portal.',
+      });
     } catch (err) {
-      showNotice('error', err.message);
+      setNotice({ type: 'error', text: err.message });
     } finally {
       setGeneratingPaper(false);
     }
@@ -880,12 +595,15 @@ export default function AdminDashboardPage() {
           isPublished: true,
         }),
       });
-      showNotice('success', 'Paper published! Now visible on Student Dashboard.');
+      setNotice({
+        type: 'success',
+        text: 'Paper published! Now visible on Student Dashboard.',
+      });
       setDraftPaper(null);
       setDraftValidation(null);
       await loadAll();
     } catch (err) {
-      showNotice('error', err.message);
+      setNotice({ type: 'error', text: err.message });
     } finally {
       setPublishingPaper(false);
     }
@@ -898,9 +616,24 @@ export default function AdminDashboardPage() {
       });
       await loadAll();
     } catch (err) {
-      showNotice('error', err.message);
+      setNotice({ type: 'error', text: err.message });
     }
   };
+
+  // ===== DERIVED DROPDOWN OPTIONS =====
+  const selectedBookClassObj = metaClasses.find(
+    (c) => c.id === bookForm.classId
+  );
+  const subjectsForBookForm = selectedBookClassObj?.subjects || [];
+
+  const filterClassObj = metaClasses.find((c) => c.id === bookFilterClass);
+  const filterSubjects = filterClassObj?.subjects || [];
+
+  const filteredBooks = booksList.filter((b) => {
+    if (bookFilterClass && b.classId !== bookFilterClass) return false;
+    if (bookFilterSubject && b.subjectId !== bookFilterSubject) return false;
+    return true;
+  });
 
   const filteredStudents = (monitor?.studentRows || []).filter(
     (s) =>
@@ -924,7 +657,6 @@ export default function AdminDashboardPage() {
         />
       )}
 
-      {/* SIDEBAR */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 w-64 bg-slate-950 text-slate-300 flex flex-col transition-transform duration-200 lg:translate-x-0 ${
           mobileMenu ? 'translate-x-0' : '-translate-x-full'
@@ -988,7 +720,6 @@ export default function AdminDashboardPage() {
         </div>
       </aside>
 
-      {/* MAIN AREA */}
       <div className="lg:pl-64 min-h-screen flex flex-col">
         <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-20">
           <div className="flex items-center gap-3">
@@ -1008,7 +739,7 @@ export default function AdminDashboardPage() {
         <main className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
           {notice.text && (
             <div
-              className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 ${
+              className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 ${
                 notice.type === 'error'
                   ? 'bg-rose-50 text-rose-700 border border-rose-200'
                   : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -1017,7 +748,7 @@ export default function AdminDashboardPage() {
               <span>{notice.text}</span>
               <button
                 onClick={() => setNotice({ type: '', text: '' })}
-                className="shrink-0 opacity-70 hover:opacity-100"
+                className="opacity-70 hover:opacity-100"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1144,88 +875,38 @@ export default function AdminDashboardPage() {
                 </div>
               )}
 
-              {/* TAB 2: UPGRADED BOOKS & CHAPTER-WISE CONTENT MANAGEMENT SYSTEM */}
+              {/* TAB 2: BOOKS MANAGEMENT & AI CHAPTER ANALYSIS */}
               {activeTab === 'books' && (
                 <div className="space-y-6">
-                  {/* TOP ROW: ADD / EDIT BOOK + ORGANIZED BOOKS LIBRARY */}
-                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                    {/* LEFT: ADD / EDIT BOOK FORM */}
-                    <Card className="p-6 space-y-4 xl:col-span-5">
-                      <div className="flex items-center justify-between gap-2">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <Card className="p-6 space-y-4">
+                      <div className="flex items-center justify-between">
                         <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
                           <BookOpen className="w-5 h-5 text-indigo-600" />
-                          {bookForm.id ? 'Edit Book Details' : 'Add New or Old Book'}
+                          {bookForm.id
+                            ? 'Update Uploaded Book'
+                            : 'Upload Complete Book PDF'}
                         </h2>
                         {bookForm.id && (
                           <button
-                            type="button"
-                            onClick={() => {
-                              setBookForm(emptyBookForm);
-                              setPdfUploadProgress(0);
-                            }}
-                            className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+                            onClick={resetBookForm}
+                            className="text-xs text-slate-500 hover:text-slate-800"
                           >
                             Cancel Edit
                           </button>
                         )}
                       </div>
+                      <p className="text-xs text-slate-600">
+                        Upload complete textbooks (Class 9th–12th, e.g. Class 9
+                        English PDF). Large PDFs upload directly via Vercel Blob
+                        multipart upload with zero size limit errors.
+                      </p>
 
                       <form onSubmit={handleSaveBook} className="space-y-3.5">
-                        {/* New Book vs Old Book Toggle */}
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
-                            Book Edition Type *
-                          </label>
-                          <div className="grid grid-cols-2 gap-2">
-                            {[
-                              { val: 'NEW', label: 'New Book (Latest Syllabus)' },
-                              { val: 'OLD', label: 'Old Book (Previous Edition)' },
-                            ].map((opt) => (
-                              <button
-                                key={opt.val}
-                                type="button"
-                                onClick={() =>
-                                  setBookForm((prev) => ({
-                                    ...prev,
-                                    bookType: opt.val,
-                                  }))
-                                }
-                                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-colors ${
-                                  bookForm.bookType === opt.val
-                                    ? opt.val === 'NEW'
-                                      ? 'bg-emerald-600 text-white border-emerald-600'
-                                      : 'bg-amber-600 text-white border-amber-600'
-                                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Book Title */}
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Book Title *
-                          </label>
-                          <input
-                            type="text"
-                            value={bookForm.title}
-                            onChange={(e) =>
-                              setBookForm({ ...bookForm, title: e.target.value })
-                            }
-                            placeholder="e.g. Computer Science Class 9 (New Course)"
-                            className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                            required
-                          />
-                        </div>
-
-                        {/* Class & Subject */}
-                        <div className="grid grid-cols-2 gap-2.5">
+                        <div className="grid grid-cols-2 gap-3">
                           <div>
                             <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Class *
+                              Class (9th–12th)
                             </label>
                             <select
                               value={bookForm.classId}
@@ -1240,31 +921,40 @@ export default function AdminDashboardPage() {
                               required
                             >
                               <option value="">Select Class</option>
-                              {(booksMeta.classes || []).map((c) => (
+                              {metaClasses.map((c) => (
                                 <option key={c.id} value={c.id}>
                                   {c.name}
                                 </option>
                               ))}
                             </select>
                           </div>
+
                           <div>
                             <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Subject *
+                              Subject
                             </label>
                             <select
                               value={bookForm.subjectId}
-                              onChange={(e) =>
-                                setBookForm({
-                                  ...bookForm,
-                                  subjectId: e.target.value,
-                                })
-                              }
+                              onChange={(e) => {
+                                const subjId = e.target.value;
+                                const subjObj = subjectsForBookForm.find(
+                                  (s) => s.id === subjId
+                                );
+                                setBookForm((prev) => ({
+                                  ...prev,
+                                  subjectId: subjId,
+                                  title:
+                                    prev.title ||
+                                    (selectedBookClassObj && subjObj
+                                      ? `${selectedBookClassObj.name} ${subjObj.name} Textbook`
+                                      : ''),
+                                }));
+                              }}
                               className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
                               required
-                              disabled={!bookForm.classId}
                             >
                               <option value="">Select Subject</option>
-                              {subjectsForBookClass.map((s) => (
+                              {subjectsForBookForm.map((s) => (
                                 <option key={s.id} value={s.id}>
                                   {s.name}
                                 </option>
@@ -1273,213 +963,94 @@ export default function AdminDashboardPage() {
                           </div>
                         </div>
 
-                        {/* Board, Semester, Academic Year */}
-                        <div className="grid grid-cols-3 gap-2">
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Board
-                            </label>
-                            <input
-                              type="text"
-                              value={bookForm.board}
-                              onChange={(e) =>
-                                setBookForm({ ...bookForm, board: e.target.value })
-                              }
-                              placeholder="PTB / FBISE"
-                              className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Semester / Part
-                            </label>
-                            <input
-                              type="text"
-                              value={bookForm.semester}
-                              onChange={(e) =>
-                                setBookForm({
-                                  ...bookForm,
-                                  semester: e.target.value,
-                                })
-                              }
-                              placeholder="Annual / Sem 1"
-                              className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Academic Year
-                            </label>
-                            <input
-                              type="text"
-                              value={bookForm.academicYear}
-                              onChange={(e) =>
-                                setBookForm({
-                                  ...bookForm,
-                                  academicYear: e.target.value,
-                                })
-                              }
-                              placeholder="2025-2026"
-                              className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                            />
-                          </div>
-                        </div>
+                        <input
+                          type="text"
+                          value={bookForm.title}
+                          onChange={(e) =>
+                            setBookForm({ ...bookForm, title: e.target.value })
+                          }
+                          placeholder="Book Title (e.g. Class 9 English Textbook)"
+                          className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                          required
+                        />
 
-                        {/* Description */}
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Description (Optional)
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={bookForm.description}
-                            onChange={(e) =>
-                              setBookForm({
-                                ...bookForm,
-                                description: e.target.value,
-                              })
-                            }
-                            placeholder="Short overview of this textbook, syllabus coverage, or edition notes..."
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                          />
-                        </div>
-
-                        {/* Cover Image URL + Direct Upload */}
-                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
-                              <ImageIcon className="w-3.5 h-3.5 text-indigo-600" />
-                              Book Cover Image (Optional)
-                            </label>
-                            <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-indigo-600">
-                              <Upload className="w-3 h-3" />
-                              {uploadingCover ? 'Uploading...' : 'Upload Image'}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                disabled={uploadingCover}
-                                onChange={(e) =>
-                                  handleBookCoverUpload(e.target.files?.[0])
-                                }
-                              />
-                            </label>
-                          </div>
+                        <div className="grid grid-cols-2 gap-3">
                           <input
-                            type="url"
-                            value={bookForm.coverImageUrl}
+                            type="text"
+                            value={bookForm.author}
                             onChange={(e) =>
                               setBookForm({
                                 ...bookForm,
-                                coverImageUrl: e.target.value,
+                                author: e.target.value,
                               })
                             }
-                            placeholder="Or paste cover image URL (https://...)"
-                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                            placeholder="Board / Publisher (e.g. PTB / FBISE)"
+                            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                           />
-                          {bookForm.coverImageUrl && (
-                            <div className="flex items-center gap-3 pt-1">
-                              <img
-                                src={bookForm.coverImageUrl}
-                                alt="Book cover preview"
-                                className="w-12 h-16 object-cover rounded-lg border border-slate-200"
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setBookForm((p) => ({
-                                    ...p,
-                                    coverImageUrl: '',
-                                  }))
-                                }
-                                className="text-[11px] font-semibold text-rose-600 hover:underline"
-                              >
-                                Remove Cover
-                              </button>
-                            </div>
-                          )}
+                          <input
+                            type="text"
+                            value={bookForm.edition}
+                            onChange={(e) =>
+                              setBookForm({
+                                ...bookForm,
+                                edition: e.target.value,
+                              })
+                            }
+                            placeholder="Edition (e.g. 2025-2026)"
+                            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                          />
                         </div>
 
-                        {/* Book PDF Direct Upload OR External Link */}
-                        <div className="p-3 rounded-xl bg-indigo-50/50 border border-indigo-200 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
-                              <FileText className="w-3.5 h-3.5 text-indigo-600" />
-                              Complete Book PDF (Upload or Download Link)
-                            </label>
-                            <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-[11px] font-semibold text-white">
-                              <Upload className="w-3 h-3" />
-                              {uploadingBookPdf ? 'Uploading...' : 'Upload PDF'}
-                              <input
-                                type="file"
-                                accept=".pdf,application/pdf"
-                                className="hidden"
-                                disabled={uploadingBookPdf}
-                                onChange={(e) =>
-                                  handleBookPdfUpload(e.target.files?.[0])
-                                }
-                              />
-                            </label>
-                          </div>
-
-                          {uploadingBookPdf && (
+                        <div className="p-3.5 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 space-y-2">
+                          <label className="block text-[11px] font-bold text-indigo-800 flex items-center gap-1.5">
+                            <Upload className="w-3.5 h-3.5" />
+                            Upload Complete Book PDF (Direct Cloud Upload)
+                          </label>
+                          <input
+                            type="file"
+                            accept=".pdf,application/pdf"
+                            onChange={(e) =>
+                              setBookFile(e.target.files?.[0] || null)
+                            }
+                            className="text-xs w-full"
+                          />
+                          {bookFile && (
+                            <p className="text-[11px] text-slate-600">
+                              Selected: <strong>{bookFile.name}</strong> (
+                              {(bookFile.size / (1024 * 1024)).toFixed(2)} MB)
+                            </p>
+                          )}
+                          {savingBook && bookUploadPct > 0 && (
                             <div className="space-y-1">
-                              <div className="h-2 w-full bg-indigo-100 rounded-full overflow-hidden">
+                              <div className="w-full bg-indigo-100 rounded-full h-2 overflow-hidden">
                                 <div
-                                  className="h-full bg-indigo-600 transition-all"
-                                  style={{ width: `${pdfUploadProgress}%` }}
+                                  className="bg-indigo-600 h-2 transition-all"
+                                  style={{ width: `${bookUploadPct}%` }}
                                 />
                               </div>
                               <p className="text-[11px] font-semibold text-indigo-700">
-                                Uploading PDF... {pdfUploadProgress}%
+                                Uploading PDF to Cloud... {bookUploadPct}%
                               </p>
                             </div>
                           )}
+                        </div>
 
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            OR Direct PDF Link (Optional if uploading above)
+                          </label>
                           <input
                             type="url"
                             value={bookForm.pdfUrl}
                             onChange={(e) =>
-                              setBookForm({ ...bookForm, pdfUrl: e.target.value })
-                            }
-                            placeholder="https://... (Auto-filled after upload or paste Drive/PDF URL)"
-                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
-                          />
-                        </div>
-
-                        {/* Complete Book YouTube Playlist Option */}
-                        <div className="p-3 rounded-xl bg-rose-50/50 border border-rose-200 space-y-2">
-                          <label className="text-[11px] font-semibold text-rose-800 flex items-center gap-1.5">
-                            <YoutubeIcon className="w-3.5 h-3.5 text-rose-600" />
-                            Full Book YouTube Playlist (Optional)
-                          </label>
-                          <input
-                            type="url"
-                            value={bookForm.fullPlaylistUrl}
-                            onChange={(e) =>
                               setBookForm({
                                 ...bookForm,
-                                fullPlaylistUrl: e.target.value,
+                                pdfUrl: e.target.value,
                               })
                             }
-                            placeholder="https://www.youtube.com/playlist?list=..."
-                            className="w-full px-3 py-2 bg-white border border-rose-200 rounded-lg text-xs"
+                            placeholder="https://..."
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                           />
-                          <input
-                            type="text"
-                            value={bookForm.fullPlaylistTitle}
-                            onChange={(e) =>
-                              setBookForm({
-                                ...bookForm,
-                                fullPlaylistTitle: e.target.value,
-                              })
-                            }
-                            placeholder="Playlist Title (e.g. Complete Book Video Lectures)"
-                            className="w-full px-3 py-2 bg-white border border-rose-200 rounded-lg text-xs"
-                          />
-                          <p className="text-[10px] text-rose-700">
-                            You can attach a complete book playlist, individual chapter videos, or both together!
-                          </p>
                         </div>
 
                         <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
@@ -1492,1128 +1063,440 @@ export default function AdminDashboardPage() {
                                 isPublished: e.target.checked,
                               })
                             }
-                            className="rounded border-slate-300"
                           />
-                          Published (Visible to Students in Books Portal)
+                          Publish Book to Student Dashboard
                         </label>
 
                         <button
                           type="submit"
-                          disabled={savingBook || uploadingBookPdf || uploadingCover}
-                          className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition-colors"
+                          disabled={savingBook}
+                          className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold"
                         >
                           {savingBook
-                            ? 'Saving Book...'
+                            ? bookUploadPct > 0
+                              ? `Uploading PDF (${bookUploadPct}%)...`
+                              : 'Saving Book...'
                             : bookForm.id
                             ? 'Update Book'
-                            : 'Save Book to Library'}
+                            : 'Upload & Save Book'}
                         </button>
                       </form>
                     </Card>
 
-                    {/* RIGHT: BOOKS CATALOG WITH FILTERS & MANAGE CHAPTERS */}
-                    <Card className="p-6 space-y-4 xl:col-span-7">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h2 className="font-bold text-base text-slate-900">
-                            Uploaded Books Library ({filteredBooks.length})
-                          </h2>
-                          <p className="text-[11px] text-slate-500">
-                            Organize New &amp; Old books and click &quot;Manage Chapters&quot; inside any book.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={loadBooksData}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          <RefreshCw
-                            className={`w-3.5 h-3.5 ${booksLoading ? 'animate-spin' : ''}`}
-                          />
-                          Refresh
-                        </button>
-                      </div>
-
-                      {/* Filters Bar */}
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        <div className="relative col-span-2 sm:col-span-3">
-                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={bookFilters.search}
-                            onChange={(e) =>
-                              setBookFilters({
-                                ...bookFilters,
-                                search: e.target.value,
-                              })
-                            }
-                            placeholder="Search books by title, subject, board..."
-                            className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                          />
-                        </div>
-
-                        <select
-                          value={bookFilters.classId}
-                          onChange={(e) =>
-                            setBookFilters({
-                              ...bookFilters,
-                              classId: e.target.value,
-                              subjectId: '',
-                            })
-                          }
-                          className="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        >
-                          <option value="">All Classes</option>
-                          {(booksMeta.classes || []).map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-
-                        <select
-                          value={bookFilters.subjectId}
-                          onChange={(e) =>
-                            setBookFilters({
-                              ...bookFilters,
-                              subjectId: e.target.value,
-                            })
-                          }
-                          className="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        >
-                          <option value="">All Subjects</option>
-                          {subjectsForBookFilterClass.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
-
-                        <select
-                          value={bookFilters.bookType}
-                          onChange={(e) =>
-                            setBookFilters({
-                              ...bookFilters,
-                              bookType: e.target.value,
-                            })
-                          }
-                          className="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        >
-                          <option value="">All Books (New &amp; Old)</option>
-                          <option value="NEW">New Books Only</option>
-                          <option value="OLD">Old Books Only</option>
-                        </select>
-
-                        <select
-                          value={bookFilters.semester}
-                          onChange={(e) =>
-                            setBookFilters({
-                              ...bookFilters,
-                              semester: e.target.value,
-                            })
-                          }
-                          className="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        >
-                          <option value="">All Semesters / Parts</option>
-                          {uniqueSemesters.map((sem) => (
-                            <option key={sem} value={sem}>
-                              {sem}
-                            </option>
-                          ))}
-                        </select>
-
-                        <select
-                          value={bookFilters.academicYear}
-                          onChange={(e) =>
-                            setBookFilters({
-                              ...bookFilters,
-                              academicYear: e.target.value,
-                            })
-                          }
-                          className="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        >
-                          <option value="">All Academic Years</option>
-                          {uniqueAcademicYears.map((yr) => (
-                            <option key={yr} value={yr}>
-                              {yr}
-                            </option>
-                          ))}
-                        </select>
-
-                        {(bookFilters.search ||
-                          bookFilters.classId ||
-                          bookFilters.subjectId ||
-                          bookFilters.bookType ||
-                          bookFilters.semester ||
-                          bookFilters.academicYear) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBookFilters({
-                                search: '',
-                                classId: '',
-                                subjectId: '',
-                                bookType: '',
-                                semester: '',
-                                academicYear: '',
-                              })
-                            }
-                            className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                    <Card className="p-6 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                        <h2 className="font-bold text-base text-slate-900">
+                          Uploaded Books ({filteredBooks.length})
+                        </h2>
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={bookFilterClass}
+                            onChange={(e) => {
+                              setBookFilterClass(e.target.value);
+                              setBookFilterSubject('');
+                            }}
+                            className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
                           >
-                            Reset Filters
-                          </button>
-                        )}
+                            <option value="">All Classes</option>
+                            {metaClasses.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={bookFilterSubject}
+                            onChange={(e) =>
+                              setBookFilterSubject(e.target.value)
+                            }
+                            className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                          >
+                            <option value="">All Subjects</option>
+                            {filterSubjects.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
 
-                      {/* Books List */}
-                      <div className="space-y-3 max-h-[650px] overflow-y-auto pr-1">
-                        {filteredBooks.length === 0 ? (
-                          <div className="py-12 text-center border border-dashed border-slate-200 rounded-2xl">
-                            <BookOpen className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                            <p className="text-xs font-semibold text-slate-600">
-                              No books match your filters yet.
-                            </p>
-                            <p className="text-[11px] text-slate-400 mt-1">
-                              Add a new or old book using the form on the left.
-                            </p>
-                          </div>
-                        ) : (
-                          filteredBooks.map((book) => {
-                            const isSelected = selectedBook?.id === book.id;
-                            return (
-                              <div
-                                key={book.id}
-                                className={`p-4 rounded-2xl border transition-all ${
-                                  isSelected
-                                    ? 'bg-indigo-50/70 border-indigo-400 shadow-sm'
-                                    : 'bg-slate-50/70 border-slate-200 hover:border-slate-300'
-                                }`}
-                              >
-                                <div className="flex items-start gap-3.5">
-                                  {/* Cover Thumbnail */}
-                                  {book.coverImageUrl ? (
-                                    <img
-                                      src={book.coverImageUrl}
-                                      alt={book.title}
-                                      className="w-14 h-20 rounded-xl object-cover border border-slate-200 shrink-0"
-                                    />
-                                  ) : (
-                                    <div className="w-14 h-20 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex flex-col items-center justify-center shrink-0">
-                                      <BookMarked className="w-5 h-5" />
-                                      <span className="text-[9px] font-bold mt-1 uppercase">
-                                        {book.bookType || 'NEW'}
-                                      </span>
-                                    </div>
-                                  )}
-
-                                  {/* Info */}
-                                  <div className="flex-1 min-w-0 space-y-1.5">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span
-                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                          book.bookType === 'OLD'
-                                            ? 'bg-amber-100 text-amber-800'
-                                            : 'bg-emerald-100 text-emerald-800'
-                                        }`}
-                                      >
-                                        {book.bookType === 'OLD'
-                                          ? 'Old Book'
-                                          : 'New Book'}
-                                      </span>
-                                      <Badge variant="primary">
-                                        {book.className} • {book.subjectName}
-                                      </Badge>
-                                      {book.board && (
-                                        <span className="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 text-[10px] font-semibold">
-                                          {book.board}
-                                        </span>
-                                      )}
-                                      {book.semester && (
-                                        <span className="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 text-[10px] font-semibold">
-                                          {book.semester}
-                                        </span>
-                                      )}
-                                      {book.academicYear && (
-                                        <span className="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 text-[10px] font-semibold">
-                                          {book.academicYear}
-                                        </span>
-                                      )}
-                                      {!book.isPublished && (
-                                        <Badge variant="warning">Hidden</Badge>
-                                      )}
-                                    </div>
-
-                                    <h3 className="font-bold text-sm text-slate-900 leading-snug">
-                                      {book.title}
-                                    </h3>
-
-                                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
-                                      <span className="font-semibold text-indigo-700">
-                                        {book.totalChapters || 0} Chapters
-                                      </span>
-                                      {book.approvedChapters > 0 && (
-                                        <span className="text-emerald-700 font-semibold">
-                                          {book.approvedChapters} AI Approved
-                                        </span>
-                                      )}
-                                      {book.fullPlaylistUrl && (
-                                        <a
-                                          href={book.fullPlaylistUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="inline-flex items-center gap-1 text-rose-600 font-semibold hover:underline"
-                                        >
-                                          <YoutubeIcon className="w-3.5 h-3.5" />
-                                          Full Playlist
-                                        </a>
-                                      )}
-                                      {book.pdfUrl && (
-                                        <a
-                                          href={book.pdfUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="inline-flex items-center gap-1 text-indigo-600 font-semibold hover:underline"
-                                        >
-                                          Book PDF
-                                          <ExternalLink className="w-3 h-3" />
-                                        </a>
-                                      )}
-                                    </div>
-
-                                    {/* Actions Row */}
-                                    <div className="flex flex-wrap items-center gap-2 pt-2">
-                                      <button
-                                        type="button"
-                                        onClick={() => openManageChapters(book.id)}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold"
-                                      >
-                                        <FolderOpen className="w-3.5 h-3.5" />
-                                        Manage Chapters
-                                      </button>
-
-                                      {book.pdfUrl && (
-                                        <button
-                                          type="button"
-                                          disabled={extractingBookId === book.id}
-                                          onClick={() =>
-                                            handleExtractChapters(book)
-                                          }
-                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold disabled:opacity-50"
-                                        >
-                                          <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                                          {extractingBookId === book.id
-                                            ? 'Extracting...'
-                                            : 'Extract PDF'}
-                                        </button>
-                                      )}
-
-                                      <button
-                                        type="button"
-                                        onClick={() => handleEditBook(book)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold"
-                                      >
-                                        <Edit3 className="w-3.5 h-3.5" />
-                                        Edit
-                                      </button>
-
-                                      {confirmDeleteBookId === book.id ? (
-                                        <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-xl px-2 py-1">
-                                          <span className="text-[10px] font-bold text-rose-700">
-                                            Delete?
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleDeleteBook(book.id)
-                                            }
-                                            className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10px] font-bold"
-                                          >
-                                            Yes
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setConfirmDeleteBookId('')
-                                            }
-                                            className="px-2 py-0.5 rounded-lg bg-white text-slate-600 text-[10px] font-semibold"
-                                          >
-                                            No
-                                          </button>
-                                        </div>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setConfirmDeleteBookId(book.id)
-                                          }
-                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 hover:bg-rose-50 text-rose-600 text-[11px] font-semibold"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                          Delete
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
+                      {filteredBooks.length === 0 ? (
+                        <div className="py-12 text-center text-xs text-slate-500">
+                          No books uploaded yet. Upload Class 9 English PDF on
+                          the left to begin!
+                        </div>
+                      ) : (
+                        <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                          {filteredBooks.map((book) => (
+                            <div
+                              key={book.id}
+                              className={`p-4 rounded-xl border transition-all space-y-2.5 ${
+                                selectedBookDetail?.id === book.id
+                                  ? 'bg-indigo-50/60 border-indigo-400'
+                                  : 'bg-slate-50 border-slate-200'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <p className="font-bold text-sm text-slate-900">
+                                    {book.title}
+                                  </p>
+                                  <p className="text-xs text-slate-600">
+                                    {book.className} • {book.subjectName}
+                                    {book.totalPages
+                                      ? ` • ${book.totalPages} pages`
+                                      : ''}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <Badge
+                                    variant={
+                                      book.extractionStatus === 'EXTRACTED'
+                                        ? 'success'
+                                        : book.extractionStatus === 'FAILED'
+                                        ? 'danger'
+                                        : 'warning'
+                                    }
+                                  >
+                                    {book.extractionStatus}
+                                  </Badge>
+                                  <a
+                                    href={book.pdfUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title="Open PDF"
+                                    className="p-1.5 text-indigo-600 hover:bg-indigo-100 rounded-lg"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </a>
+                                  <button
+                                    onClick={() =>
+                                      setBookForm({
+                                        id: book.id,
+                                        title: book.title,
+                                        author: book.author || '',
+                                        edition: book.edition || '',
+                                        description: book.description || '',
+                                        classId: book.classId,
+                                        subjectId: book.subjectId,
+                                        pdfUrl: book.pdfUrl,
+                                        cloudinaryPublicId:
+                                          book.cloudinaryPublicId || '',
+                                        originalFileName:
+                                          book.originalFileName || '',
+                                        fileSizeBytes: book.fileSizeBytes || 0,
+                                        isPublished: book.isPublished,
+                                      })
+                                    }
+                                    title="Edit Book"
+                                    className="p-1.5 text-slate-600 hover:bg-slate-200 rounded-lg"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteBook(book.id)}
+                                    title="Delete Book"
+                                    className="p-1.5 text-rose-600 hover:bg-rose-100 rounded-lg"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
                               </div>
-                            );
-                          })
-                        )}
-                      </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                                <span className="text-[11px] font-medium text-slate-600">
+                                  {book.totalChapters} Chapters •{' '}
+                                  {book.analyzedChapters} AI Analyzed •{' '}
+                                  {book.approvedChapters} Approved
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    onClick={() =>
+                                      handleExtractChapters(book.id)
+                                    }
+                                    disabled={extractingBookId === book.id}
+                                    className="px-2.5 py-1.5 rounded-lg bg-white border border-indigo-300 text-indigo-700 hover:bg-indigo-50 text-[11px] font-semibold disabled:opacity-50"
+                                  >
+                                    {extractingBookId === book.id
+                                      ? 'Extracting...'
+                                      : 'Extract Chapters'}
+                                  </button>
+                                  <button
+                                    onClick={() => loadBookChapters(book.id)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
+                                  >
+                                    Manage Chapters &amp; AI
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </Card>
                   </div>
 
-                  {/* BOTTOM FULL-WIDTH PANEL: CHAPTER-WISE MANAGEMENT FOR SELECTED BOOK */}
-                  {selectedBook && (
-                    <Card className="p-6 space-y-5 border-2 border-indigo-200">
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200">
+                  {selectedBookDetail && (
+                    <Card className="p-6 space-y-5 border-indigo-200">
+                      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
                         <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant="primary">Manage Chapters</Badge>
-                            <span className="text-xs font-semibold text-slate-500">
-                              {selectedBook.className} • {selectedBook.subjectName}
-                            </span>
-                            {selectedBook.board && (
-                              <span className="text-xs text-slate-400">
-                                ({selectedBook.board})
-                              </span>
-                            )}
-                          </div>
-                          <h2 className="font-bold text-lg text-slate-900 mt-1">
-                            {selectedBook.title}
+                          <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
+                            <Sparkles className="w-5 h-5 text-indigo-600" />
+                            {selectedBookDetail.title} — Chapters &amp; AI
+                            Analysis
                           </h2>
-                          {selectedBook.fullPlaylistUrl && (
-                            <a
-                              href={selectedBook.fullPlaylistUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:underline mt-1"
-                            >
-                              <YoutubeIcon className="w-4 h-4" />
-                              Full Book Playlist:{' '}
-                              {selectedBook.fullPlaylistTitle ||
-                                'Watch Complete Playlist'}
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
+                          <p className="text-xs text-slate-500">
+                            {selectedBookDetail.className} •{' '}
+                            {selectedBookDetail.subjectName} •{' '}
+                            {selectedBookChapters.length} chapters found
+                          </p>
                         </div>
-
                         <div className="flex flex-wrap items-center gap-2">
                           <button
-                            type="button"
-                            onClick={openNewChapterForm}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+                            onClick={() =>
+                              handleExtractChapters(selectedBookDetail.id)
+                            }
+                            disabled={
+                              extractingBookId === selectedBookDetail.id
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold"
                           >
-                            <Plus className="w-4 h-4" />
-                            Add New Chapter
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            {extractingBookId === selectedBookDetail.id
+                              ? 'Extracting PDF...'
+                              : 'Re-Extract PDF'}
                           </button>
                           <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedBook(null);
-                              setBookChapters([]);
-                              setShowChapterForm(false);
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-600"
+                            onClick={handleAnalyzeAllPendingChapters}
+                            disabled={Boolean(batchProgress)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
                           >
-                            <X className="w-4 h-4" />
-                            Close
+                            <Sparkles className="w-3.5 h-3.5" />
+                            {batchProgress
+                              ? 'Analyzing...'
+                              : 'AI Analyze All Pending Chapters'}
                           </button>
                         </div>
                       </div>
 
-                      {/* ADD / EDIT CHAPTER FORM */}
-                      {showChapterForm && (
-                        <form
-                          onSubmit={handleSaveChapter}
-                          className="p-5 rounded-2xl bg-slate-50 border border-indigo-200 space-y-4"
-                        >
-                          <div className="flex items-center justify-between">
-                            <h3 className="font-bold text-sm text-slate-900">
-                              {chapterForm.id
-                                ? `Edit Chapter ${formatChapterNum(chapterForm.number)}`
-                                : 'Add Individual Chapter & Study Resources'}
-                            </h3>
-                            <button
-                              type="button"
-                              onClick={() => setShowChapterForm(false)}
-                              className="text-xs font-semibold text-slate-500 hover:text-slate-800"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                            <div className="sm:col-span-2">
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Chapter # *
-                              </label>
-                              <input
-                                type="number"
-                                min={1}
-                                value={chapterForm.number}
-                                onChange={(e) =>
-                                  setChapterForm({
-                                    ...chapterForm,
-                                    number: Number(e.target.value),
-                                  })
-                                }
-                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold"
-                                required
-                              />
-                            </div>
-                            <div className="sm:col-span-7">
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Chapter Title *
-                              </label>
-                              <input
-                                type="text"
-                                value={chapterForm.title}
-                                onChange={(e) =>
-                                  setChapterForm({
-                                    ...chapterForm,
-                                    title: e.target.value,
-                                  })
-                                }
-                                placeholder="e.g. Introduction to Computer Science"
-                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"
-                                required
-                              />
-                            </div>
-                            <div className="sm:col-span-3">
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Page Range (Optional)
-                              </label>
-                              <input
-                                type="text"
-                                value={chapterForm.pageRange}
-                                onChange={(e) =>
-                                  setChapterForm({
-                                    ...chapterForm,
-                                    pageRange: e.target.value,
-                                  })
-                                }
-                                placeholder="e.g. Pages 1 - 24"
-                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"
-                              />
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Chapter Description (Optional)
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={chapterForm.description}
-                              onChange={(e) =>
-                                setChapterForm({
-                                  ...chapterForm,
-                                  description: e.target.value,
-                                })
-                              }
-                              placeholder="Key learning goals or topics covered in this chapter..."
-                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"
-                            />
-                          </div>
-
-                          {/* Chapter PDF & Notes Links */}
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
-                              <div className="flex items-center justify-between">
-                                <label className="text-[11px] font-semibold text-slate-700">
-                                  Chapter PDF Link
-                                </label>
-                                <label className="cursor-pointer inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-bold hover:bg-indigo-100">
-                                  <Upload className="w-3 h-3" />
-                                  {uploadingChapterPdf
-                                    ? `${chapterPdfProgress}%`
-                                    : 'Upload PDF'}
-                                  <input
-                                    type="file"
-                                    accept=".pdf,application/pdf"
-                                    className="hidden"
-                                    disabled={uploadingChapterPdf}
-                                    onChange={(e) =>
-                                      handleChapterPdfUpload(e.target.files?.[0])
-                                    }
-                                  />
-                                </label>
-                              </div>
-                              <input
-                                type="url"
-                                value={chapterForm.pdfUrl}
-                                onChange={(e) =>
-                                  setChapterForm({
-                                    ...chapterForm,
-                                    pdfUrl: e.target.value,
-                                  })
-                                }
-                                placeholder="https://... (Chapter PDF link)"
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                              />
-                            </div>
-
-                            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
-                              <label className="block text-[11px] font-semibold text-slate-700">
-                                Chapter Notes Link (Optional)
-                              </label>
-                              <input
-                                type="url"
-                                value={chapterForm.notesUrl}
-                                onChange={(e) =>
-                                  setChapterForm({
-                                    ...chapterForm,
-                                    notesUrl: e.target.value,
-                                  })
-                                }
-                                placeholder="https://... (PDF / Google Drive Notes link)"
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                              />
-                            </div>
-                          </div>
-
-                          {/* Multiple YouTube Video Links */}
-                          <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                            <div className="flex items-center justify-between">
-                              <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                                <YoutubeIcon className="w-4 h-4 text-rose-600" />
-                                Chapter YouTube Videos (Add 1 or Multiple)
-                              </label>
-                              <button
-                                type="button"
-                                onClick={addVideoRow}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-[11px] font-bold"
-                              >
-                                <Plus className="w-3.5 h-3.5" /> Add Video Link
-                              </button>
-                            </div>
-
-                            {chapterForm.videoLinks.length === 0 ? (
-                              <p className="text-[11px] text-slate-400">
-                                No chapter videos added. Click &quot;Add Video Link&quot; to attach YouTube lectures.
-                              </p>
-                            ) : (
-                              <div className="space-y-2">
-                                {chapterForm.videoLinks.map((vid, idx) => (
-                                  <div
-                                    key={idx}
-                                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
-                                  >
-                                    <input
-                                      type="text"
-                                      value={vid.title}
-                                      onChange={(e) =>
-                                        updateVideoRow(
-                                          idx,
-                                          'title',
-                                          e.target.value
-                                        )
-                                      }
-                                      placeholder={`Part ${idx + 1} Title (e.g. Lecture 1)`}
-                                      className="sm:col-span-4 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                                    />
-                                    <input
-                                      type="url"
-                                      value={vid.url}
-                                      onChange={(e) =>
-                                        updateVideoRow(idx, 'url', e.target.value)
-                                      }
-                                      placeholder="https://www.youtube.com/watch?v=..."
-                                      className="sm:col-span-5 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                                    />
-                                    <input
-                                      type="text"
-                                      value={vid.duration}
-                                      onChange={(e) =>
-                                        updateVideoRow(
-                                          idx,
-                                          'duration',
-                                          e.target.value
-                                        )
-                                      }
-                                      placeholder="25:00"
-                                      className="sm:col-span-2 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => removeVideoRow(idx)}
-                                      className="sm:col-span-1 p-2 text-rose-600 hover:bg-rose-50 rounded-lg flex justify-center"
-                                      title="Remove video"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Additional Study Resources */}
-                          <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                            <div className="flex items-center justify-between">
-                              <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                                <Link2 className="w-4 h-4 text-indigo-600" />
-                                Additional Study Resources (Slides, Worksheets, Links)
-                              </label>
-                              <button
-                                type="button"
-                                onClick={addResourceRow}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[11px] font-bold"
-                              >
-                                <Plus className="w-3.5 h-3.5" /> Add Resource
-                              </button>
-                            </div>
-
-                            {chapterForm.resources.length === 0 ? (
-                              <p className="text-[11px] text-slate-400">
-                                Optional: Add extra PDFs, worksheets, presentation slides, or helpful study links.
-                              </p>
-                            ) : (
-                              <div className="space-y-2">
-                                {chapterForm.resources.map((res, idx) => (
-                                  <div
-                                    key={idx}
-                                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
-                                  >
-                                    <input
-                                      type="text"
-                                      value={res.title}
-                                      onChange={(e) =>
-                                        updateResourceRow(
-                                          idx,
-                                          'title',
-                                          e.target.value
-                                        )
-                                      }
-                                      placeholder="Resource Title (e.g. Solved Exercise)"
-                                      className="sm:col-span-4 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                                    />
-                                    <select
-                                      value={res.type}
-                                      onChange={(e) =>
-                                        updateResourceRow(
-                                          idx,
-                                          'type',
-                                          e.target.value
-                                        )
-                                      }
-                                      className="sm:col-span-2 px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium"
-                                    >
-                                      <option value="PDF">PDF</option>
-                                      <option value="NOTES">Notes</option>
-                                      <option value="SLIDES">Slides</option>
-                                      <option value="WORKSHEET">Worksheet</option>
-                                      <option value="LINK">Link</option>
-                                    </select>
-                                    <input
-                                      type="url"
-                                      value={res.url}
-                                      onChange={(e) =>
-                                        updateResourceRow(
-                                          idx,
-                                          'url',
-                                          e.target.value
-                                        )
-                                      }
-                                      placeholder="https://..."
-                                      className="sm:col-span-5 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => removeResourceRow(idx)}
-                                      className="sm:col-span-1 p-2 text-rose-600 hover:bg-rose-50 rounded-lg flex justify-center"
-                                      title="Remove resource"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Optional Raw Chapter Text for AI */}
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Chapter Raw Text for AI Study Guide (Optional)
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={chapterForm.rawText}
-                              onChange={(e) =>
-                                setChapterForm({
-                                  ...chapterForm,
-                                  rawText: e.target.value,
-                                })
-                              }
-                              placeholder="Optional textbook content snippet to improve AI-generated MCQs and summaries..."
-                              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"
-                            />
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="submit"
-                              disabled={savingChapter || uploadingChapterPdf}
-                              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold"
-                            >
-                              {savingChapter
-                                ? 'Saving Chapter...'
-                                : chapterForm.id
-                                ? 'Update Chapter'
-                                : 'Save Chapter'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setShowChapterForm(false)}
-                              className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </form>
+                      {batchProgress && (
+                        <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-semibold text-indigo-800">
+                          {batchProgress}
+                        </div>
                       )}
 
-                      {/* CHAPTER ACCORDION LIST */}
-                      {chaptersLoading ? (
-                        <div className="py-10 text-center text-xs text-slate-500">
+                      {loadingChapters ? (
+                        <p className="text-xs text-slate-500 py-8 text-center">
                           Loading chapters...
-                        </div>
-                      ) : bookChapters.length === 0 ? (
-                        <div className="py-12 text-center border border-dashed border-slate-200 rounded-2xl">
-                          <FolderOpen className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                          <p className="text-sm font-bold text-slate-700">
-                            No chapters added to this book yet
-                          </p>
-                          <p className="text-xs text-slate-500 mt-1">
-                            Click &quot;Add New Chapter&quot; above to create Chapter 01, Chapter 02, and attach videos, PDFs, notes, or resources.
-                          </p>
-                        </div>
+                        </p>
                       ) : (
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
-                            <span>
-                              Total Chapters: <strong>{bookChapters.length}</strong> (Use arrows to reorder chapters)
-                            </span>
-                            {reorderingChapters && (
-                              <span className="text-indigo-600 font-semibold">
-                                Saving new order...
-                              </span>
-                            )}
-                          </div>
-
-                          {bookChapters.map((ch, idx) => {
-                            const isOpen = expandedChapterId === ch.id;
-                            const videos = Array.isArray(ch.videoLinks)
-                              ? ch.videoLinks
-                              : [];
-                            const resources = Array.isArray(ch.resources)
-                              ? ch.resources
-                              : [];
-                            const hasAnyResource =
-                              videos.length > 0 ||
-                              Boolean(ch.pdfUrl) ||
-                              Boolean(ch.notesUrl) ||
-                              resources.length > 0;
-
-                            return (
-                              <div
-                                key={ch.id}
-                                className="rounded-2xl border border-slate-200 bg-white overflow-hidden"
-                              >
-                                {/* Accordion Row Header */}
-                                <div className="p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-slate-50/70">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setExpandedChapterId(isOpen ? '' : ch.id)
-                                    }
-                                    className="flex items-center gap-3 text-left flex-1 min-w-0"
-                                  >
-                                    <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                                      {formatChapterNum(ch.number)}
-                                    </span>
-                                    <div className="min-w-0">
-                                      <p className="font-bold text-sm text-slate-900 truncate">
-                                        Chapter {formatChapterNum(ch.number)} –{' '}
-                                        {ch.title}
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-slate-500">
+                                <th className="py-2.5 pr-3">#</th>
+                                <th className="py-2.5 pr-3">Chapter Title</th>
+                                <th className="py-2.5 pr-3">Extracted Text</th>
+                                <th className="py-2.5 pr-3">AI Status</th>
+                                <th className="py-2.5 pr-3">Lectures</th>
+                                <th className="py-2.5 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {selectedBookChapters.map((ch) => (
+                                <tr key={ch.id}>
+                                  <td className="py-3 pr-3 font-bold text-slate-700">
+                                    Ch {ch.number}
+                                  </td>
+                                  <td className="py-3 pr-3">
+                                    <p className="font-bold text-slate-900">
+                                      {ch.title}
+                                    </p>
+                                    {ch.overview && (
+                                      <p className="text-[11px] text-slate-500 line-clamp-1 max-w-md">
+                                        {ch.overview}
                                       </p>
-                                      <div className="flex flex-wrap items-center gap-2 mt-1">
-                                        {videos.length > 0 && (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold">
-                                            <YoutubeIcon className="w-3 h-3" />
-                                            {videos.length}{' '}
-                                            {videos.length === 1
-                                              ? 'Video'
-                                              : 'Videos'}
-                                          </span>
-                                        )}
-                                        {ch.pdfUrl && (
-                                          <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 text-[10px] font-bold">
-                                            PDF
-                                          </span>
-                                        )}
-                                        {ch.notesUrl && (
-                                          <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-700 text-[10px] font-bold">
-                                            Notes
-                                          </span>
-                                        )}
-                                        {resources.length > 0 && (
-                                          <span className="px-2 py-0.5 rounded-md bg-violet-100 text-violet-700 text-[10px] font-bold">
-                                            +{resources.length} Resources
-                                          </span>
-                                        )}
-                                        {ch.isAnalysisPublished ? (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 text-[10px] font-bold">
-                                            <CheckCircle2 className="w-3 h-3" />
-                                            AI Approved
-                                          </span>
-                                        ) : ch.analysisStatus === 'DRAFT' ? (
-                                          <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-700 text-[10px] font-bold">
-                                            AI Draft
-                                          </span>
-                                        ) : null}
-                                      </div>
-                                    </div>
-                                  </button>
-
-                                  {/* Row Actions */}
-                                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                                    <button
-                                      type="button"
-                                      disabled={idx === 0 || reorderingChapters}
-                                      onClick={() => handleMoveChapter(idx, -1)}
-                                      className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-30"
-                                      title="Move chapter up"
-                                    >
-                                      <ArrowUp className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        idx === bookChapters.length - 1 ||
-                                        reorderingChapters
-                                      }
-                                      onClick={() => handleMoveChapter(idx, 1)}
-                                      className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-30"
-                                      title="Move chapter down"
-                                    >
-                                      <ArrowDown className="w-3.5 h-3.5" />
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      disabled={analyzingChapterId === ch.id}
-                                      onClick={() =>
-                                        handleAnalyzeChapter(
-                                          ch.id,
-                                          Boolean(ch.aiAnalysis)
-                                        )
-                                      }
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-50 text-violet-700 hover:bg-violet-100 text-[11px] font-semibold disabled:opacity-50"
-                                    >
-                                      <Sparkles className="w-3.5 h-3.5" />
-                                      {analyzingChapterId === ch.id
-                                        ? 'AI Working...'
-                                        : ch.aiAnalysis
-                                        ? 'Re-Analyze'
-                                        : 'AI Analyze'}
-                                    </button>
-
-                                    {ch.aiAnalysis && (
-                                      <button
-                                        type="button"
-                                        onClick={() => openAiReviewModal(ch)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-[11px] font-semibold"
-                                      >
-                                        <CheckCircle2 className="w-3.5 h-3.5" />
-                                        Review AI
-                                      </button>
                                     )}
-
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditChapterForm(ch)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-semibold"
-                                    >
-                                      <Edit3 className="w-3.5 h-3.5" />
-                                      Edit
-                                    </button>
-
-                                    {confirmDeleteChapterId === ch.id ? (
-                                      <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1">
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleDeleteChapter(ch.id)
-                                          }
-                                          className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold"
-                                        >
-                                          Confirm
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setConfirmDeleteChapterId('')
-                                          }
-                                          className="px-1.5 py-0.5 text-slate-600 text-[10px] font-semibold"
-                                        >
-                                          No
-                                        </button>
-                                      </div>
+                                  </td>
+                                  <td className="py-3 pr-3 text-slate-600">
+                                    {ch.rawTextLength > 0
+                                      ? `${ch.rawTextLength.toLocaleString()} chars`
+                                      : 'No text yet'}
+                                  </td>
+                                  <td className="py-3 pr-3">
+                                    {ch.analysisStatus === 'APPROVED' &&
+                                    ch.isAnalysisPublished ? (
+                                      <Badge variant="success">
+                                        Approved &amp; Live
+                                      </Badge>
+                                    ) : ch.analysisStatus === 'DRAFT' ? (
+                                      <Badge variant="warning">
+                                        Draft — Review Needed
+                                      </Badge>
                                     ) : (
+                                      <Badge variant="neutral">Pending</Badge>
+                                    )}
+                                  </td>
+                                  <td className="py-3 pr-3 font-semibold text-slate-700">
+                                    {ch.lecturesCount || 0}
+                                  </td>
+                                  <td className="py-3 text-right">
+                                    <div className="inline-flex items-center gap-1.5">
                                       <button
-                                        type="button"
                                         onClick={() =>
-                                          setConfirmDeleteChapterId(ch.id)
+                                          handleAnalyzeSingleChapter(
+                                            selectedBookDetail.id,
+                                            ch.id,
+                                            Boolean(ch.aiAnalysis)
+                                          )
                                         }
-                                        className="p-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600"
-                                        title="Delete chapter"
+                                        disabled={analyzingChapterId === ch.id}
+                                        className="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-semibold disabled:opacity-50"
                                       >
-                                        <Trash2 className="w-3.5 h-3.5" />
+                                        {analyzingChapterId === ch.id
+                                          ? 'Analyzing...'
+                                          : ch.aiAnalysis
+                                          ? 'Re-Analyze AI'
+                                          : 'Analyze with AI'}
                                       </button>
-                                    )}
-
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setExpandedChapterId(isOpen ? '' : ch.id)
-                                      }
-                                      className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70"
-                                    >
-                                      {isOpen ? (
-                                        <ChevronUp className="w-4 h-4" />
-                                      ) : (
-                                        <ChevronDown className="w-4 h-4" />
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
-
-                                {/* Expanded Chapter Content Preview */}
-                                {isOpen && (
-                                  <div className="p-4 border-t border-slate-200 bg-white space-y-3 text-xs">
-                                    {(ch.description || ch.overview) && (
-                                      <p className="text-slate-600 leading-relaxed">
-                                        {ch.description || ch.overview}
-                                      </p>
-                                    )}
-
-                                    {!hasAnyResource ? (
-                                      <div className="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-slate-500 flex items-center justify-between gap-2">
-                                        <span>
-                                          No videos, PDFs, notes, or additional resources attached to this chapter yet.
-                                        </span>
-                                        <button
-                                          type="button"
-                                          onClick={() => openEditChapterForm(ch)}
-                                          className="text-indigo-600 font-bold hover:underline shrink-0"
-                                        >
-                                          + Add Resources
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                        {/* Chapter Videos */}
-                                        {videos.length > 0 && (
-                                          <div className="p-3 rounded-xl bg-rose-50/50 border border-rose-100 space-y-2">
-                                            <p className="font-bold text-rose-800 flex items-center gap-1.5">
-                                              <YoutubeIcon className="w-3.5 h-3.5" />
-                                              YouTube Video Lectures ({videos.length})
-                                            </p>
-                                            <div className="space-y-1.5">
-                                              {videos.map((v, vIdx) => (
-                                                <a
-                                                  key={vIdx}
-                                                  href={v.url}
-                                                  target="_blank"
-                                                  rel="noreferrer"
-                                                  className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-rose-100 hover:border-rose-300"
-                                                >
-                                                  <span className="font-semibold text-slate-800 truncate flex items-center gap-1.5">
-                                                    <PlayCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                                                    {v.title ||
-                                                      `Video Lecture ${vIdx + 1}`}
-                                                  </span>
-                                                  <span className="text-[10px] text-slate-500 shrink-0">
-                                                    {v.duration || 'Watch'}
-                                                  </span>
-                                                </a>
-                                              ))}
-                                            </div>
-                                          </div>
-                                        )}
-
-                                        {/* PDF, Notes & Resources */}
-                                        {(ch.pdfUrl ||
-                                          ch.notesUrl ||
-                                          resources.length > 0) && (
-                                          <div className="p-3 rounded-xl bg-indigo-50/40 border border-indigo-100 space-y-2">
-                                            <p className="font-bold text-indigo-900 flex items-center gap-1.5">
-                                              <FileText className="w-3.5 h-3.5" />
-                                              PDFs, Notes &amp; Study Files
-                                            </p>
-                                            <div className="flex flex-wrap gap-2">
-                                              {ch.pdfUrl && (
-                                                <a
-                                                  href={ch.pdfUrl}
-                                                  target="_blank"
-                                                  rel="noreferrer"
-                                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700"
-                                                >
-                                                  Chapter PDF
-                                                  <ExternalLink className="w-3 h-3" />
-                                                </a>
-                                              )}
-                                              {ch.notesUrl && (
-                                                <a
-                                                  href={ch.notesUrl}
-                                                  target="_blank"
-                                                  rel="noreferrer"
-                                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold hover:bg-sky-700"
-                                                >
-                                                  Chapter Notes
-                                                  <ExternalLink className="w-3 h-3" />
-                                                </a>
-                                              )}
-                                              {resources.map((r, rIdx) => (
-                                                <a
-                                                  key={rIdx}
-                                                  href={r.url}
-                                                  target="_blank"
-                                                  rel="noreferrer"
-                                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-800 font-semibold hover:border-indigo-300"
-                                                >
-                                                  <span className="text-[10px] uppercase text-indigo-600 font-bold">
-                                                    [{r.type || 'LINK'}]
-                                                  </span>
-                                                  {r.title ||
-                                                    `Resource ${rIdx + 1}`}
-                                                  <ExternalLink className="w-3 h-3" />
-                                                </a>
-                                              ))}
-                                            </div>
-                                          </div>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
+                                      <button
+                                        onClick={() => openReviewModal(ch)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-emerald-600 text-white font-semibold"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                        Review &amp; Approve
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
                         </div>
                       )}
+
+                      <form
+                        onSubmit={handleAddManualChapter}
+                        className="pt-4 border-t border-slate-200 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end"
+                      >
+                        <div className="md:col-span-2">
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Ch #
+                          </label>
+                          <input
+                            type="number"
+                            value={manualChapterForm.number}
+                            onChange={(e) =>
+                              setManualChapterForm({
+                                ...manualChapterForm,
+                                number: e.target.value,
+                              })
+                            }
+                            placeholder="Auto"
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                          />
+                        </div>
+                        <div className="md:col-span-4">
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Add Manual Chapter Title
+                          </label>
+                          <input
+                            type="text"
+                            value={manualChapterForm.title}
+                            onChange={(e) =>
+                              setManualChapterForm({
+                                ...manualChapterForm,
+                                title: e.target.value,
+                              })
+                            }
+                            placeholder="e.g. Unit 1: The Saviour of Mankind"
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                            required
+                          />
+                        </div>
+                        <div className="md:col-span-4">
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Chapter Text (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={manualChapterForm.rawText}
+                            onChange={(e) =>
+                              setManualChapterForm({
+                                ...manualChapterForm,
+                                rawText: e.target.value,
+                              })
+                            }
+                            placeholder="Paste chapter content if PDF was scanned..."
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <button
+                            type="submit"
+                            className="w-full py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-xs font-semibold"
+                          >
+                            + Add Chapter
+                          </button>
+                        </div>
+                      </form>
                     </Card>
                   )}
                 </div>
               )}
 
-              {/* TAB 3: RECORDED LECTURES (YOUTUBE PLAYLISTS) */}
-              {activeTab === 'lectures' && <AdminPlaylistsManager />}
+              {/* TAB 3: RECORDED LECTURES (YOUTUBE PLAYLISTS MANAGER) */}
+              {activeTab === 'lectures' && (
+                <div className="space-y-6">
+                  <AdminPlaylistsManager />
 
-              {/* TAB 4: PAST PAPERS (3-YEAR ARCHIVE + AUTO AI ANALYSIS) */}
+                  <Card className="p-5 space-y-3">
+                    <h2 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-indigo-600" />
+                      Active Classes
+                    </h2>
+                    <form
+                      onSubmit={handleAddClass}
+                      className="flex flex-wrap gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newClass.name}
+                        onChange={(e) =>
+                          setNewClass({ ...newClass, name: e.target.value })
+                        }
+                        placeholder="Class Name"
+                        className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="inline-flex items-center gap-1 px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add Class
+                      </button>
+                    </form>
+                    <div className="flex flex-wrap gap-2">
+                      {academics.classes.map((c) => (
+                        <span
+                          key={c._id}
+                          className="inline-flex items-center gap-2 px-3 py-1 bg-slate-100 rounded-xl text-xs font-semibold"
+                        >
+                          {c.name}
+                          <button
+                            onClick={() => handleDeleteClass(c._id)}
+                            className="text-rose-600"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </Card>
+                </div>
+              )}
+
+              {/* TAB 4: PAST PAPERS (3-Year Archive + Auto AI Analysis) */}
               {activeTab === 'past-papers' && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <Card className="p-6 space-y-4">
@@ -2621,7 +1504,9 @@ export default function AdminDashboardPage() {
                       Upload Official Past Paper (AI Auto-Analyzes on Upload)
                     </h2>
                     <p className="text-xs text-slate-600">
-                      Upload previous 3 years (2024, 2025, 2026) or 2027 papers. Gemini AI automatically extracts repeated questions &amp; topics—previous years never get deleted.
+                      Upload previous 3 years (2024, 2025, 2026) or 2027 papers.
+                      Gemini AI automatically extracts repeated questions &amp;
+                      topics—previous years never get deleted.
                     </p>
                     <form onSubmit={handleUploadPaper} className="space-y-3">
                       <input
@@ -2683,7 +1568,7 @@ export default function AdminDashboardPage() {
                           className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                           required
                         >
-                          <option value="">Select Book</option>
+                          <option value="">Select Subject</option>
                           {subjectsForPaperClass.map((s) => (
                             <option key={s._id} value={s._id}>
                               {s.name}
@@ -2758,7 +1643,9 @@ export default function AdminDashboardPage() {
                           className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
                         >
                           <div>
-                            <p className="font-bold text-slate-900">{p.title}</p>
+                            <p className="font-bold text-slate-900">
+                              {p.title}
+                            </p>
                             <p className="text-slate-500">
                               {p.classId?.name} • {p.boardId?.shortName} •{' '}
                               {p.subjectId?.name}
@@ -2791,7 +1678,7 @@ export default function AdminDashboardPage() {
                 </div>
               )}
 
-              {/* TAB 5: AI PAPER GENERATOR */}
+              {/* TAB 5: AI PAPER GENERATION & PUBLISH */}
               {activeTab === 'ai-papers' && (
                 <div className="space-y-6">
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -2800,7 +1687,10 @@ export default function AdminDashboardPage() {
                         <Sparkles className="w-5 h-5 text-indigo-600" />
                         AI Paper Generator (Teacher Pattern)
                       </h2>
-                      <form onSubmit={handleGenerateAiPaper} className="space-y-3">
+                      <form
+                        onSubmit={handleGenerateAiPaper}
+                        className="space-y-3"
+                      >
                         <div className="grid grid-cols-2 gap-3">
                           <select
                             value={genForm.className}
@@ -3007,7 +1897,8 @@ export default function AdminDashboardPage() {
                       </h2>
                       {!draftPaper ? (
                         <p className="text-xs text-slate-500 py-10 text-center">
-                          Fill the pattern on the left and click Generate Exam Paper to preview &amp; publish here.
+                          Fill the pattern on the left and click Generate Exam
+                          Paper to preview &amp; publish here.
                         </p>
                       ) : (
                         <div className="space-y-4">
@@ -3199,100 +2090,334 @@ export default function AdminDashboardPage() {
         </main>
       </div>
 
-      {/* AI CHAPTER REVIEW & APPROVE MODAL */}
-      {reviewModal && (
+      {/* ADMIN REVIEW / EDIT / APPROVE AI CHAPTER ANALYSIS MODAL */}
+      {reviewChapter && reviewDraft && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-base text-slate-900">
-                  Review &amp; Approve AI Study Material — Chapter{' '}
-                  {formatChapterNum(reviewModal.number)}
+                  Review &amp; Approve — Ch {reviewChapter.number}:{' '}
+                  {reviewChapter.title}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Approve karne ke baad Students ko AI Summary, Q&amp;A aur Practice MCQs dikh jayenge.
+                  Edit AI-generated learning material before publishing to
+                  students.
                 </p>
               </div>
               <button
-                type="button"
-                onClick={() => setReviewModal(null)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
+                onClick={() => {
+                  setReviewChapter(null);
+                  setReviewDraft(null);
+                }}
+                className="p-2 rounded-lg hover:bg-slate-100 text-slate-500"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Chapter Title
+            <div className="p-6 overflow-y-auto space-y-5 text-xs flex-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Chapter Title
+                  </label>
+                  <input
+                    type="text"
+                    value={reviewDraft.title}
+                    onChange={(e) =>
+                      setReviewDraft({ ...reviewDraft, title: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Chapter Summary / Overview
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={reviewDraft.overview}
+                    onChange={(e) =>
+                      setReviewDraft({
+                        ...reviewDraft,
+                        overview: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Important Topics (one per line)
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={reviewDraft.importantTopicsText}
+                    onChange={(e) =>
+                      setReviewDraft({
+                        ...reviewDraft,
+                        importantTopicsText: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Key Concepts (one per line)
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={reviewDraft.keyConceptsText}
+                    onChange={(e) =>
+                      setReviewDraft({
+                        ...reviewDraft,
+                        keyConceptsText: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="font-bold text-slate-800">
+                    Important Short Questions (
+                    {reviewDraft.shortQuestions.length})
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReviewDraft({
+                        ...reviewDraft,
+                        shortQuestions: [
+                          ...reviewDraft.shortQuestions,
+                          { question: '', answer: '' },
+                        ],
+                      })
+                    }
+                    className="text-indigo-600 font-semibold"
+                  >
+                    + Add Short Q
+                  </button>
+                </div>
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  {reviewDraft.shortQuestions.map((sq, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={sq.question}
+                        onChange={(e) => {
+                          const next = [...reviewDraft.shortQuestions];
+                          next[idx] = { ...next[idx], question: e.target.value };
+                          setReviewDraft({
+                            ...reviewDraft,
+                            shortQuestions: next,
+                          });
+                        }}
+                        placeholder="Question"
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold"
+                      />
+                      <textarea
+                        rows={2}
+                        value={sq.answer}
+                        onChange={(e) => {
+                          const next = [...reviewDraft.shortQuestions];
+                          next[idx] = { ...next[idx], answer: e.target.value };
+                          setReviewDraft({
+                            ...reviewDraft,
+                            shortQuestions: next,
+                          });
+                        }}
+                        placeholder="Answer"
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="font-bold text-slate-800">
+                    Important Long Questions ({reviewDraft.longQuestions.length}
+                    )
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReviewDraft({
+                        ...reviewDraft,
+                        longQuestions: [
+                          ...reviewDraft.longQuestions,
+                          { question: '', outline: '' },
+                        ],
+                      })
+                    }
+                    className="text-indigo-600 font-semibold"
+                  >
+                    + Add Long Q
+                  </button>
+                </div>
+                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                  {reviewDraft.longQuestions.map((lq, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={lq.question}
+                        onChange={(e) => {
+                          const next = [...reviewDraft.longQuestions];
+                          next[idx] = { ...next[idx], question: e.target.value };
+                          setReviewDraft({
+                            ...reviewDraft,
+                            longQuestions: next,
+                          });
+                        }}
+                        placeholder="Long Question"
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold"
+                      />
+                      <textarea
+                        rows={2}
+                        value={lq.outline}
+                        onChange={(e) => {
+                          const next = [...reviewDraft.longQuestions];
+                          next[idx] = { ...next[idx], outline: e.target.value };
+                          setReviewDraft({
+                            ...reviewDraft,
+                            longQuestions: next,
+                          });
+                        }}
+                        placeholder="Answer Outline"
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="font-bold text-slate-800 block">
+                  MCQs ({reviewDraft.mcqs.length})
                 </label>
-                <input
-                  type="text"
-                  value={reviewModal.title}
-                  onChange={(e) =>
-                    setReviewModal({ ...reviewModal, title: e.target.value })
-                  }
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
-                />
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  {reviewDraft.mcqs.map((m, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1"
+                    >
+                      <p className="font-semibold text-slate-900">
+                        {idx + 1}. {m.question}
+                      </p>
+                      <p className="text-slate-600">
+                        Options: {(m.options || []).join(' | ')}
+                      </p>
+                      <p className="text-emerald-700 font-semibold">
+                        Correct: {m.correctAnswer}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="font-bold text-slate-800 block">
+                  Important Definitions ({reviewDraft.definitions.length})
+                </label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-40 overflow-y-auto">
+                  {reviewDraft.definitions.map((d, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2.5 rounded-xl bg-slate-50 border border-slate-200"
+                    >
+                      <p className="font-bold text-slate-900">{d.term}</p>
+                      <p className="text-slate-600">{d.definition}</p>
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Chapter Overview
+                <label className="block font-bold text-slate-700 mb-1">
+                  Exam Preparation Material
                 </label>
                 <textarea
-                  rows={2}
-                  value={reviewModal.overview}
+                  rows={4}
+                  value={reviewDraft.examPrepMaterial}
                   onChange={(e) =>
-                    setReviewModal({ ...reviewModal, overview: e.target.value })
-                  }
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  AI Generated Content (Editable JSON)
-                </label>
-                <textarea
-                  rows={12}
-                  value={reviewModal.aiAnalysisJson}
-                  onChange={(e) =>
-                    setReviewModal({
-                      ...reviewModal,
-                      aiAnalysisJson: e.target.value,
+                    setReviewDraft({
+                      ...reviewDraft,
+                      examPrepMaterial: e.target.value,
                     })
                   }
-                  className="w-full px-3 py-2 bg-slate-950 text-emerald-300 font-mono text-[11px] rounded-xl"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Extracted Textbook Content (Editable if PDF was scanned)
+                </label>
+                <textarea
+                  rows={4}
+                  value={reviewDraft.rawText}
+                  onChange={(e) =>
+                    setReviewDraft({ ...reviewDraft, rawText: e.target.value })
+                  }
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-[11px]"
                 />
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setReviewModal(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={savingReview}
-                onClick={() => handleSaveAiReview(false)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
-              >
-                Save Draft
-              </button>
-              <button
-                type="button"
-                disabled={savingReview}
-                onClick={() => handleSaveAiReview(true)}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
-              >
-                {savingReview ? 'Saving...' : 'Approve & Publish to Students'}
-              </button>
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                {reviewChapter.isAnalysisPublished ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                    <CheckCircle2 className="w-4 h-4" /> Currently Published
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
+                    <Clock className="w-4 h-4" /> Not Published Yet
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {reviewChapter.isAnalysisPublished && (
+                  <button
+                    onClick={() => handleSaveChapterReview('UNPUBLISH')}
+                    disabled={savingReview}
+                    className="px-3.5 py-2 rounded-xl border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold"
+                  >
+                    Unpublish
+                  </button>
+                )}
+                <button
+                  onClick={() => handleSaveChapterReview(false)}
+                  disabled={savingReview}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold"
+                >
+                  {savingReview ? 'Saving...' : 'Save Draft'}
+                </button>
+                <button
+                  onClick={() => handleSaveChapterReview(true)}
+                  disabled={savingReview}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  {savingReview
+                    ? 'Publishing...'
+                    : 'Approve & Publish to Students'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
