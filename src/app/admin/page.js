@@ -29,6 +29,7 @@ import {
 import { apiFetch, uploadFileDirectToCloudinary } from '@/lib/apiclient';
 import { useAuth } from '@/context/authcontext';
 import { Card, Badge } from '@/components/ui/uikit';
+import AdminPlaylistsManager from '@/components/AdminPlaylistsManager';
 
 const adminTabs = [
   { id: 'monitor', name: 'Daily Student Monitor', icon: Activity },
@@ -57,7 +58,6 @@ export default function AdminDashboardPage() {
   });
   const [metaClasses, setMetaClasses] = useState([]);
   const [booksList, setBooksList] = useState([]);
-  const [adminLectures, setAdminLectures] = useState([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState({ type: '', text: '' });
 
@@ -100,35 +100,8 @@ export default function AdminDashboardPage() {
   const [reviewDraft, setReviewDraft] = useState(null);
   const [savingReview, setSavingReview] = useState(false);
 
-  // ===== TAB 3: RECORDED LECTURES MANAGEMENT =====
+  // ===== ACTIVE CLASSES MANAGEMENT =====
   const [newClass, setNewClass] = useState({ name: '', subtitle: '', order: 5 });
-  const [bookPlaylistForm, setBookPlaylistForm] = useState({
-    subjectId: '',
-    playlistUrl: '',
-  });
-  const [lectureFilterClass, setLectureFilterClass] = useState('');
-  const [lectureFilterSubject, setLectureFilterSubject] = useState('');
-  const [lectureForm, setLectureForm] = useState({
-    id: '',
-    title: '',
-    description: '',
-    videoSource: 'YOUTUBE',
-    youtubeUrl: '',
-    videoUrl: '',
-    cloudinaryPublicId: '',
-    playlistUrl: '',
-    duration: '30:00',
-    instructor: 'PaperPilot Faculty',
-    classId: '',
-    subjectId: '',
-    chapterId: '',
-    topic: '',
-    notes: '',
-    isPublished: true,
-  });
-  const [lectureVideoFile, setLectureVideoFile] = useState(null);
-  const [lectureUploadPct, setLectureUploadPct] = useState(0);
-  const [savingLecture, setSavingLecture] = useState(false);
 
   // ===== TAB 4: PAST PAPERS =====
   const [paperForm, setPaperForm] = useState({
@@ -168,7 +141,7 @@ export default function AdminDashboardPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [mon, papers, acad, genList, metaRes, booksRes, lecRes] =
+      const [mon, papers, acad, genList, metaRes, booksRes] =
         await Promise.all([
           apiFetch('/admin/monitor'),
           apiFetch('/admin/past-papers'),
@@ -176,7 +149,6 @@ export default function AdminDashboardPage() {
           apiFetch('/admin/papers/generated'),
           apiFetch('/books/meta').catch(() => ({ classes: [] })),
           apiFetch('/books/admin').catch(() => ({ books: [] })),
-          apiFetch('/lectures/admin').catch(() => ({ lectures: [] })),
         ]);
       setMonitor(mon);
       setPastPapers(Array.isArray(papers) ? papers : []);
@@ -184,7 +156,6 @@ export default function AdminDashboardPage() {
       setGeneratedPapers(Array.isArray(genList) ? genList : []);
       setMetaClasses(metaRes?.classes || []);
       setBooksList(booksRes?.books || []);
-      setAdminLectures(lecRes?.lectures || []);
     } catch (err) {
       setNotice({
         type: 'error',
@@ -212,7 +183,7 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // ===== BOOKS CRUD + PDF DIRECT CLOUDINARY UPLOAD =====
+  // ===== BOOKS CRUD + PDF DIRECT CLOUD UPLOAD =====
   const resetBookForm = () => {
     setBookForm({
       id: '',
@@ -262,14 +233,13 @@ export default function AdminDashboardPage() {
       let fileSizeBytes = bookForm.fileSizeBytes || 0;
 
       if (bookFile) {
-        const uploaded = await uploadFileDirectToCloudinary(
-          bookFile,
-          'books',
-          (pct) => setBookUploadPct(pct)
-        );
+        const uploaded = await uploadFileDirectToCloudinary(bookFile, {
+          folder: 'paperpilot/books',
+          onProgress: (pct) => setBookUploadPct(pct),
+        });
         pdfUrl = uploaded.url;
         cloudinaryPublicId = uploaded.publicId;
-        originalFileName = uploaded.originalFileName;
+        originalFileName = uploaded.originalFilename || bookFile.name;
         fileSizeBytes = uploaded.bytes;
       }
 
@@ -398,7 +368,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Sequential 1-by-1 chapter analysis (prevents Vercel serverless timeouts)
   const handleAnalyzeAllPendingChapters = async () => {
     if (!selectedBookDetail?.id) return;
     const pending = selectedBookChapters.filter(
@@ -525,26 +494,7 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // ===== RECORDED LECTURES MANAGEMENT =====
-  const handleApplyBookPlaylist = async (e) => {
-    e.preventDefault();
-    if (!bookPlaylistForm.subjectId || !bookPlaylistForm.playlistUrl) return;
-    try {
-      const res = await apiFetch(
-        `/admin/books/${bookPlaylistForm.subjectId}/playlist`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({ playlistUrl: bookPlaylistForm.playlistUrl }),
-        }
-      );
-      setNotice({ type: 'success', text: res.message });
-      setBookPlaylistForm({ subjectId: '', playlistUrl: '' });
-      await loadAll();
-    } catch (err) {
-      setNotice({ type: 'error', text: err.message });
-    }
-  };
-
+  // ===== ACTIVE CLASSES =====
   const handleAddClass = async (e) => {
     e.preventDefault();
     try {
@@ -563,118 +513,6 @@ export default function AdminDashboardPage() {
   const handleDeleteClass = async (id) => {
     try {
       await apiFetch(`/admin/classes/${id}`, { method: 'DELETE' });
-      await loadAll();
-    } catch (err) {
-      setNotice({ type: 'error', text: err.message });
-    }
-  };
-
-  const resetLectureForm = () => {
-    setLectureForm({
-      id: '',
-      title: '',
-      description: '',
-      videoSource: 'YOUTUBE',
-      youtubeUrl: '',
-      videoUrl: '',
-      cloudinaryPublicId: '',
-      playlistUrl: '',
-      duration: '30:00',
-      instructor: 'PaperPilot Faculty',
-      classId: '',
-      subjectId: '',
-      chapterId: '',
-      topic: '',
-      notes: '',
-      isPublished: true,
-    });
-    setLectureVideoFile(null);
-    setLectureUploadPct(0);
-  };
-
-  const handleSaveLecture = async (e) => {
-    e.preventDefault();
-    setNotice({ type: '', text: '' });
-
-    if (
-      !lectureForm.classId ||
-      !lectureForm.subjectId ||
-      !lectureForm.chapterId ||
-      !lectureForm.title.trim()
-    ) {
-      setNotice({
-        type: 'error',
-        text: 'Please select Class, Subject, Chapter, and enter a Lecture Title.',
-      });
-      return;
-    }
-
-    setSavingLecture(true);
-    setLectureUploadPct(0);
-    try {
-      let videoUrl = lectureForm.videoUrl.trim();
-      let youtubeUrl = lectureForm.youtubeUrl.trim();
-      let cloudinaryPublicId = lectureForm.cloudinaryPublicId || '';
-      let videoSource = lectureForm.videoSource;
-
-      if (lectureVideoFile) {
-        const uploaded = await uploadFileDirectToCloudinary(
-          lectureVideoFile,
-          'lectures',
-          (pct) => setLectureUploadPct(pct)
-        );
-        videoUrl = uploaded.url;
-        cloudinaryPublicId = uploaded.publicId;
-        videoSource = 'UPLOAD';
-      }
-
-      const payload = {
-        title: lectureForm.title.trim(),
-        description: lectureForm.description.trim(),
-        youtubeUrl,
-        videoUrl,
-        cloudinaryPublicId,
-        videoSource,
-        playlistUrl: lectureForm.playlistUrl.trim(),
-        duration: lectureForm.duration.trim() || '30:00',
-        instructor: lectureForm.instructor.trim() || 'PaperPilot Faculty',
-        classId: lectureForm.classId,
-        subjectId: lectureForm.subjectId,
-        chapterId: lectureForm.chapterId,
-        topic: lectureForm.topic.trim(),
-        notes: lectureForm.notes.trim(),
-        isPublished: lectureForm.isPublished,
-      };
-
-      if (lectureForm.id) {
-        await apiFetch(`/lectures/admin/${lectureForm.id}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
-        setNotice({ type: 'success', text: 'Recorded lecture updated!' });
-      } else {
-        await apiFetch('/lectures/admin', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        setNotice({ type: 'success', text: 'Recorded lecture added!' });
-      }
-
-      resetLectureForm();
-      await loadAll();
-    } catch (err) {
-      setNotice({ type: 'error', text: err.message });
-    } finally {
-      setSavingLecture(false);
-      setLectureUploadPct(0);
-    }
-  };
-
-  const handleDeleteLecture = async (id) => {
-    if (!window.confirm('Delete this recorded lecture?')) return;
-    try {
-      await apiFetch(`/lectures/admin/${id}`, { method: 'DELETE' });
-      setNotice({ type: 'success', text: 'Recorded lecture deleted.' });
       await loadAll();
     } catch (err) {
       setNotice({ type: 'error', text: err.message });
@@ -794,24 +632,6 @@ export default function AdminDashboardPage() {
   const filteredBooks = booksList.filter((b) => {
     if (bookFilterClass && b.classId !== bookFilterClass) return false;
     if (bookFilterSubject && b.subjectId !== bookFilterSubject) return false;
-    return true;
-  });
-
-  const lectureClassObj = metaClasses.find((c) => c.id === lectureForm.classId);
-  const subjectsForLectureForm = lectureClassObj?.subjects || [];
-  const lectureSubjectObj = subjectsForLectureForm.find(
-    (s) => s.id === lectureForm.subjectId
-  );
-  const chaptersForLectureForm = lectureSubjectObj?.chapters || [];
-
-  const lectureFilterClassObj = metaClasses.find(
-    (c) => c.id === lectureFilterClass
-  );
-  const lectureFilterSubjects = lectureFilterClassObj?.subjects || [];
-  const filteredAdminLectures = adminLectures.filter((l) => {
-    if (lectureFilterClass && l.classId !== lectureFilterClass) return false;
-    if (lectureFilterSubject && l.subjectId !== lectureFilterSubject)
-      return false;
     return true;
   });
 
@@ -1059,7 +879,6 @@ export default function AdminDashboardPage() {
               {activeTab === 'books' && (
                 <div className="space-y-6">
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    {/* Upload / Edit Book Form */}
                     <Card className="p-6 space-y-4">
                       <div className="flex items-center justify-between">
                         <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
@@ -1079,8 +898,8 @@ export default function AdminDashboardPage() {
                       </div>
                       <p className="text-xs text-slate-600">
                         Upload complete textbooks (Class 9th–12th, e.g. Class 9
-                        English PDF). Large PDFs upload directly to Cloudinary
-                        with zero size limit errors.
+                        English PDF). Large PDFs upload directly via Vercel Blob
+                        multipart upload with zero size limit errors.
                       </p>
 
                       <form onSubmit={handleSaveBook} className="space-y-3.5">
@@ -1264,7 +1083,6 @@ export default function AdminDashboardPage() {
                       </form>
                     </Card>
 
-                    {/* Uploaded Books List (Organized by Class & Subject) */}
                     <Card className="p-6 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                         <h2 className="font-bold text-base text-slate-900">
@@ -1419,7 +1237,6 @@ export default function AdminDashboardPage() {
                     </Card>
                   </div>
 
-                  {/* CHAPTERS & AI ANALYSIS MANAGER FOR SELECTED BOOK */}
                   {selectedBookDetail && (
                     <Card className="p-6 space-y-5 border-indigo-200">
                       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
@@ -1559,7 +1376,6 @@ export default function AdminDashboardPage() {
                         </div>
                       )}
 
-                      {/* Add Manual Chapter Fallback */}
                       <form
                         onSubmit={handleAddManualChapter}
                         className="pt-4 border-t border-slate-200 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end"
@@ -1630,395 +1446,11 @@ export default function AdminDashboardPage() {
                 </div>
               )}
 
-              {/* TAB 3: RECORDED LECTURES MANAGEMENT */}
+              {/* TAB 3: RECORDED LECTURES (YOUTUBE PLAYLISTS MANAGER) */}
               {activeTab === 'lectures' && (
                 <div className="space-y-6">
-                  {/* Bulk Apply Playlist */}
-                  <Card className="p-6 space-y-3 border-indigo-200">
-                    <h2 className="font-bold text-sm text-slate-900">
-                      Quick Action: Apply One YouTube Playlist to an Entire
-                      Subject
-                    </h2>
-                    <form
-                      onSubmit={handleApplyBookPlaylist}
-                      className="grid grid-cols-1 sm:grid-cols-3 gap-3"
-                    >
-                      <select
-                        value={bookPlaylistForm.subjectId}
-                        onChange={(e) =>
-                          setBookPlaylistForm({
-                            ...bookPlaylistForm,
-                            subjectId: e.target.value,
-                          })
-                        }
-                        className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        required
-                      >
-                        <option value="">Select Class &amp; Subject</option>
-                        {academics.subjects.map((s) => (
-                          <option key={s._id} value={s._id}>
-                            {s.classId?.name} • {s.name}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="url"
-                        value={bookPlaylistForm.playlistUrl}
-                        onChange={(e) =>
-                          setBookPlaylistForm({
-                            ...bookPlaylistForm,
-                            playlistUrl: e.target.value,
-                          })
-                        }
-                        placeholder="YouTube Playlist URL (playlist?list=...)"
-                        className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        required
-                      />
-                      <button
-                        type="submit"
-                        className="bg-indigo-600 text-white rounded-xl text-xs font-semibold py-2"
-                      >
-                        Apply Playlist to All Chapters
-                      </button>
-                    </form>
-                  </Card>
+                  <AdminPlaylistsManager />
 
-                  {/* Upload / Add / Edit Recorded Lecture per Class -> Subject -> Chapter */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <Card className="p-6 space-y-3.5">
-                      <div className="flex items-center justify-between">
-                        <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
-                          <Video className="w-5 h-5 text-indigo-600" />
-                          {lectureForm.id
-                            ? 'Edit Recorded Lecture'
-                            : 'Add Recorded Lecture (Upload Video or URL)'}
-                        </h2>
-                        {lectureForm.id && (
-                          <button
-                            onClick={resetLectureForm}
-                            className="text-xs text-slate-500 hover:text-slate-800"
-                          >
-                            Cancel Edit
-                          </button>
-                        )}
-                      </div>
-
-                      <form onSubmit={handleSaveLecture} className="space-y-3">
-                        <div className="grid grid-cols-3 gap-2">
-                          <select
-                            value={lectureForm.classId}
-                            onChange={(e) =>
-                              setLectureForm({
-                                ...lectureForm,
-                                classId: e.target.value,
-                                subjectId: '',
-                                chapterId: '',
-                              })
-                            }
-                            className="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                            required
-                          >
-                            <option value="">Class</option>
-                            {metaClasses.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
-
-                          <select
-                            value={lectureForm.subjectId}
-                            onChange={(e) =>
-                              setLectureForm({
-                                ...lectureForm,
-                                subjectId: e.target.value,
-                                chapterId: '',
-                              })
-                            }
-                            className="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                            required
-                          >
-                            <option value="">Subject</option>
-                            {subjectsForLectureForm.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </select>
-
-                          <select
-                            value={lectureForm.chapterId}
-                            onChange={(e) =>
-                              setLectureForm({
-                                ...lectureForm,
-                                chapterId: e.target.value,
-                              })
-                            }
-                            className="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                            required
-                          >
-                            <option value="">Chapter</option>
-                            {chaptersForLectureForm.map((ch) => (
-                              <option key={ch.id} value={ch.id}>
-                                Ch {ch.number}: {ch.title}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <input
-                          type="text"
-                          value={lectureForm.title}
-                          onChange={(e) =>
-                            setLectureForm({
-                              ...lectureForm,
-                              title: e.target.value,
-                            })
-                          }
-                          placeholder="Lecture Title (e.g. Unit 1 Complete Explanation)"
-                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                          required
-                        />
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="text"
-                            value={lectureForm.instructor}
-                            onChange={(e) =>
-                              setLectureForm({
-                                ...lectureForm,
-                                instructor: e.target.value,
-                              })
-                            }
-                            placeholder="Instructor Name"
-                            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                          />
-                          <input
-                            type="text"
-                            value={lectureForm.duration}
-                            onChange={(e) =>
-                              setLectureForm({
-                                ...lectureForm,
-                                duration: e.target.value,
-                              })
-                            }
-                            placeholder="Duration (e.g. 25:00)"
-                            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                          />
-                        </div>
-
-                        <div className="p-3 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 space-y-2">
-                          <label className="block text-[11px] font-bold text-indigo-800 flex items-center gap-1.5">
-                            <Upload className="w-3.5 h-3.5" />
-                            Upload Recorded Lecture Video (MP4 / WEBM / MOV)
-                          </label>
-                          <input
-                            type="file"
-                            accept="video/mp4,video/webm,video/quicktime"
-                            onChange={(e) =>
-                              setLectureVideoFile(e.target.files?.[0] || null)
-                            }
-                            className="text-xs w-full"
-                          />
-                          {savingLecture && lectureUploadPct > 0 && (
-                            <div className="space-y-1">
-                              <div className="w-full bg-indigo-100 rounded-full h-2 overflow-hidden">
-                                <div
-                                  className="bg-indigo-600 h-2 transition-all"
-                                  style={{ width: `${lectureUploadPct}%` }}
-                                />
-                              </div>
-                              <p className="text-[11px] font-semibold text-indigo-700">
-                                Uploading Video... {lectureUploadPct}%
-                              </p>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="url"
-                            value={lectureForm.youtubeUrl}
-                            onChange={(e) =>
-                              setLectureForm({
-                                ...lectureForm,
-                                youtubeUrl: e.target.value,
-                                videoSource: 'YOUTUBE',
-                              })
-                            }
-                            placeholder="OR YouTube Video URL"
-                            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                          />
-                          <input
-                            type="url"
-                            value={lectureForm.videoUrl}
-                            onChange={(e) =>
-                              setLectureForm({
-                                ...lectureForm,
-                                videoUrl: e.target.value,
-                                videoSource: 'URL',
-                              })
-                            }
-                            placeholder="OR Direct MP4 / Video URL"
-                            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                          />
-                        </div>
-
-                        <textarea
-                          rows={2}
-                          value={lectureForm.description}
-                          onChange={(e) =>
-                            setLectureForm({
-                              ...lectureForm,
-                              description: e.target.value,
-                            })
-                          }
-                          placeholder="Short description / lecture notes (optional)"
-                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        />
-
-                        <label className="flex items-center gap-2 text-xs">
-                          <input
-                            type="checkbox"
-                            checked={lectureForm.isPublished}
-                            onChange={(e) =>
-                              setLectureForm({
-                                ...lectureForm,
-                                isPublished: e.target.checked,
-                              })
-                            }
-                          />
-                          Published (Visible to Students)
-                        </label>
-
-                        <button
-                          type="submit"
-                          disabled={savingLecture}
-                          className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-indigo-600 disabled:opacity-50 text-white text-xs font-semibold"
-                        >
-                          {savingLecture
-                            ? lectureUploadPct > 0
-                              ? `Uploading Video (${lectureUploadPct}%)...`
-                              : 'Saving Lecture...'
-                            : lectureForm.id
-                            ? 'Update Recorded Lecture'
-                            : 'Save Recorded Lecture'}
-                        </button>
-                      </form>
-                    </Card>
-
-                    {/* Recorded Lectures List */}
-                    <Card className="p-6 space-y-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                        <h2 className="font-bold text-base text-slate-900">
-                          Recorded Lectures ({filteredAdminLectures.length})
-                        </h2>
-                        <div className="flex items-center gap-2">
-                          <select
-                            value={lectureFilterClass}
-                            onChange={(e) => {
-                              setLectureFilterClass(e.target.value);
-                              setLectureFilterSubject('');
-                            }}
-                            className="px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                          >
-                            <option value="">All Classes</option>
-                            {metaClasses.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            value={lectureFilterSubject}
-                            onChange={(e) =>
-                              setLectureFilterSubject(e.target.value)
-                            }
-                            className="px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                          >
-                            <option value="">All Subjects</option>
-                            {lectureFilterSubjects.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className="space-y-2 max-h-[430px] overflow-y-auto pr-1">
-                        {filteredAdminLectures.map((lec) => (
-                          <div
-                            key={lec.id}
-                            className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-bold text-slate-900 truncate">
-                                {lec.title}
-                              </p>
-                              <p className="text-[11px] text-slate-500">
-                                {lec.className} • {lec.subjectName} • Ch{' '}
-                                {lec.chapterNumber}
-                              </p>
-                              <div className="flex items-center gap-1.5 mt-1">
-                                <Badge
-                                  variant={
-                                    lec.hasVideoLink ? 'success' : 'neutral'
-                                  }
-                                >
-                                  {lec.videoUrl
-                                    ? 'Uploaded / Direct Video'
-                                    : lec.youtubeUrl || lec.playlistUrl
-                                    ? 'YouTube Linked'
-                                    : 'No Video Yet'}
-                                </Badge>
-                                <span className="text-[11px] text-slate-500">
-                                  {lec.duration}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                onClick={() =>
-                                  setLectureForm({
-                                    id: lec.id,
-                                    title: lec.title,
-                                    description: lec.description || '',
-                                    videoSource: lec.videoSource || 'YOUTUBE',
-                                    youtubeUrl: lec.youtubeUrl || '',
-                                    videoUrl: lec.videoUrl || '',
-                                    cloudinaryPublicId:
-                                      lec.cloudinaryPublicId || '',
-                                    playlistUrl: lec.playlistUrl || '',
-                                    duration: lec.duration || '30:00',
-                                    instructor:
-                                      lec.instructor || 'PaperPilot Faculty',
-                                    classId: lec.classId || '',
-                                    subjectId: lec.subjectId || '',
-                                    chapterId: lec.chapterId || '',
-                                    topic: lec.topic || '',
-                                    notes: lec.notes || '',
-                                    isPublished: lec.isPublished,
-                                  })
-                                }
-                                className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteLecture(lec.id)}
-                                className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </Card>
-                  </div>
-
-                  {/* Active Classes */}
                   <Card className="p-5 space-y-3">
                     <h2 className="font-bold text-sm text-slate-900 flex items-center gap-2">
                       <Layers className="w-4 h-4 text-indigo-600" />
@@ -2752,7 +2184,6 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* Short Questions Preview & Edit */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="font-bold text-slate-800">
@@ -2814,7 +2245,6 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* Long Questions Preview & Edit */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="font-bold text-slate-800">
@@ -2876,7 +2306,6 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* MCQs Summary */}
               <div className="space-y-2">
                 <label className="font-bold text-slate-800 block">
                   MCQs ({reviewDraft.mcqs.length})
@@ -2901,7 +2330,6 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* Definitions */}
               <div className="space-y-2">
                 <label className="font-bold text-slate-800 block">
                   Important Definitions ({reviewDraft.definitions.length})
@@ -2919,7 +2347,6 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* Exam Prep Material */}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
                   Exam Preparation Material
@@ -2937,7 +2364,6 @@ export default function AdminDashboardPage() {
                 />
               </div>
 
-              {/* Raw Chapter Text (Editable for Scanned PDFs) */}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
                   Extracted Textbook Content (Editable if PDF was scanned)
