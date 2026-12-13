@@ -12,6 +12,8 @@ import {
   ArrowRight,
   Search,
   Bot,
+  Clock,
+  User,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
 import { Card, Badge, ProgressBar } from '@/components/ui/uikit';
@@ -46,6 +48,21 @@ function toYoutubeEmbedUrl(youtubeUrl, playlistUrl) {
   return null;
 }
 
+function hasPlayableMedia(lecture) {
+  if (!lecture) return false;
+  return Boolean(
+    lecture.videoUrl ||
+      toYoutubeEmbedUrl(lecture.youtubeUrl, lecture.playlistUrl),
+  );
+}
+
+function normalizeLecture(l) {
+  return {
+    ...l,
+    id: l.id || l._id,
+  };
+}
+
 export default function RecordedLecturesPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -54,6 +71,9 @@ export default function RecordedLecturesPage() {
   const [selectedClassName, setSelectedClassName] = useState('');
   const [selectedBookId, setSelectedBookId] = useState('');
   const [activeChapter, setActiveChapter] = useState(null);
+  const [chapterLectures, setChapterLectures] = useState([]);
+  const [loadingChapterLectures, setLoadingChapterLectures] = useState(false);
+  const [selectedLectureId, setSelectedLectureId] = useState('');
   const [chapterSearch, setChapterSearch] = useState('');
   const [savingProgress, setSavingProgress] = useState(false);
 
@@ -79,6 +99,46 @@ export default function RecordedLecturesPage() {
     loadCurriculum();
   }, [loadCurriculum]);
 
+  const handleSelectChapter = useCallback(async (ch) => {
+    setActiveChapter(ch);
+    setAiTopicResult(null);
+    const initialList = (ch?.lectures || []).map(normalizeLecture);
+    setChapterLectures(initialList);
+    const firstPlayable =
+      initialList.find((l) => hasPlayableMedia(l)) || initialList[0] || null;
+    setSelectedLectureId(firstPlayable?.id || '');
+
+    if (!ch?.id) return;
+    setLoadingChapterLectures(true);
+    try {
+      const res = await apiFetch(`/lectures/by-chapter/${ch.id}`);
+      const fetched = (Array.isArray(res) ? res : res?.lectures || []).map(
+        normalizeLecture,
+      );
+      if (fetched.length > 0) {
+        const map = new Map();
+        initialList.forEach((l) => map.set(String(l.id), l));
+        fetched.forEach((l) => {
+          const prev = map.get(String(l.id)) || {};
+          map.set(String(l.id), { ...prev, ...l });
+        });
+        const merged = Array.from(map.values()).sort((a, b) => {
+          const aHas = hasPlayableMedia(a) ? 1 : 0;
+          const bHas = hasPlayableMedia(b) ? 1 : 0;
+          return bHas - aHas;
+        });
+        setChapterLectures(merged);
+        const best =
+          merged.find((l) => hasPlayableMedia(l)) || merged[0] || null;
+        setSelectedLectureId(best?.id || '');
+      }
+    } catch {
+      // keep initial curriculum lectures if endpoint fails
+    } finally {
+      setLoadingChapterLectures(false);
+    }
+  }, []);
+
   const classes = data?.classes || [];
   const currentClass =
     classes.find((c) => c.name === selectedClassName) || classes[0];
@@ -87,13 +147,20 @@ export default function RecordedLecturesPage() {
     books.find((b) => b.id === selectedBookId) || books[0] || null;
 
   const filteredChapters = (currentBook?.chapters || []).filter((ch) =>
-    ch.title.toLowerCase().includes(chapterSearch.toLowerCase())
+    ch.title.toLowerCase().includes(chapterSearch.toLowerCase()),
   );
 
-  const activeLecture = activeChapter?.lectures?.[0] || null;
-  const embedUrl = activeLecture
-    ? toYoutubeEmbedUrl(activeLecture.youtubeUrl, activeLecture.playlistUrl)
-    : null;
+  const activeLecture =
+    chapterLectures.find((l) => String(l.id) === String(selectedLectureId)) ||
+    chapterLectures.find((l) => hasPlayableMedia(l)) ||
+    chapterLectures[0] ||
+    null;
+
+  const directVideoUrl = activeLecture?.videoUrl || '';
+  const embedUrl =
+    !directVideoUrl && activeLecture
+      ? toYoutubeEmbedUrl(activeLecture.youtubeUrl, activeLecture.playlistUrl)
+      : null;
 
   const handleAskAiImportantTopics = async () => {
     if (!activeChapter || !currentBook) return;
@@ -119,33 +186,31 @@ export default function RecordedLecturesPage() {
   };
 
   const handleMarkCompleted = async (lecture) => {
-    if (!lecture) return;
+    if (!lecture?.id) return;
     setSavingProgress(true);
     try {
+      const nextCompleted = !lecture.completed;
       await apiFetch(`/lectures/${lecture.id}/progress`, {
         method: 'POST',
         body: JSON.stringify({
-          completed: !lecture.completed,
-          progressPercent: !lecture.completed ? 100 : 50,
+          completed: nextCompleted,
+          progressPercent: nextCompleted ? 100 : 50,
         }),
       });
       await loadCurriculum(selectedClassName);
+      setChapterLectures((prev) =>
+        prev.map((l) =>
+          String(l.id) === String(lecture.id)
+            ? {
+                ...l,
+                completed: nextCompleted,
+                progressPercent: nextCompleted ? 100 : 50,
+              }
+            : l,
+        ),
+      );
       setActiveChapter((prev) =>
-        prev
-          ? {
-              ...prev,
-              completed: !lecture.completed,
-              lectures: prev.lectures.map((l) =>
-                l.id === lecture.id
-                  ? {
-                      ...l,
-                      completed: !lecture.completed,
-                      progressPercent: !lecture.completed ? 100 : 50,
-                    }
-                  : l
-              ),
-            }
-          : null
+        prev ? { ...prev, completed: nextCompleted } : null,
       );
     } catch (err) {
       setError(err.message);
@@ -168,14 +233,21 @@ export default function RecordedLecturesPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
             <Video className="w-6 h-6 text-indigo-600" />
-            Recorded Lectures &amp; Books (Class 9th–12th)
+            Recorded Lectures (Class 9th–12th)
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Select your Class, Book, and Chapter to watch lectures and explore important exam topics.
+            Select your Class, Subject, and Chapter to watch uploaded video lectures and YouTube lessons.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/books"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+          >
+            <BookOpen className="w-4 h-4" />
+            Open Books &amp; AI Notes
+          </Link>
           {classes.map((cls) => (
             <button
               key={cls.id}
@@ -183,6 +255,8 @@ export default function RecordedLecturesPage() {
                 setSelectedClassName(cls.name);
                 setSelectedBookId('');
                 setActiveChapter(null);
+                setChapterLectures([]);
+                setSelectedLectureId('');
                 setAiTopicResult(null);
                 loadCurriculum(cls.name);
               }}
@@ -204,7 +278,6 @@ export default function RecordedLecturesPage() {
         </div>
       )}
 
-      {/* Recommended Lectures */}
       {data?.recommendations?.length > 0 && (
         <Card className="p-5 bg-indigo-50/60 border-indigo-100 space-y-3">
           <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -233,16 +306,15 @@ export default function RecordedLecturesPage() {
                 <button
                   onClick={() => {
                     const b = currentClass.books.find(
-                      (x) => x.name === rec.bookName
+                      (x) => x.name === rec.bookName,
                     );
                     if (b) {
                       setSelectedBookId(b.id);
                       const ch = b.chapters.find((c) =>
-                        c.lectures.some((l) => l.id === rec.lectureId)
+                        c.lectures.some((l) => l.id === rec.lectureId),
                       );
                       if (ch) {
-                        setActiveChapter(ch);
-                        setAiTopicResult(null);
+                        handleSelectChapter(ch);
                       }
                     }
                   }}
@@ -256,7 +328,6 @@ export default function RecordedLecturesPage() {
         </Card>
       )}
 
-      {/* Books Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         {books.map((book) => {
           const selected = currentBook?.id === book.id;
@@ -266,6 +337,8 @@ export default function RecordedLecturesPage() {
               onClick={() => {
                 setSelectedBookId(book.id);
                 setActiveChapter(null);
+                setChapterLectures([]);
+                setSelectedLectureId('');
                 setAiTopicResult(null);
               }}
               className={`text-left p-3.5 rounded-2xl border transition-all ${
@@ -293,7 +366,6 @@ export default function RecordedLecturesPage() {
         })}
       </div>
 
-      {/* Chapters + Video Player */}
       {currentBook && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <Card className="p-5 space-y-4 h-fit">
@@ -319,21 +391,23 @@ export default function RecordedLecturesPage() {
               {filteredChapters.map((ch) => (
                 <button
                   key={ch.id}
-                  onClick={() => {
-                    setActiveChapter(ch);
-                    setAiTopicResult(null);
-                  }}
+                  onClick={() => handleSelectChapter(ch)}
                   className={`w-full text-left p-3 rounded-xl border transition-colors ${
                     activeChapter?.id === ch.id
                       ? 'border-indigo-600 bg-indigo-50 text-indigo-950'
                       : 'border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  <div className="flex justify-between items-center">
+                  <div className="flex justify-between items-center gap-2">
                     <span className="text-[11px] font-bold text-indigo-600">
                       Chapter {ch.number}
                     </span>
-                    {ch.completed && <Badge variant="success">Watched</Badge>}
+                    <div className="flex items-center gap-1">
+                      {ch.lectures?.some((l) => hasPlayableMedia(l)) && (
+                        <Badge variant="primary">Video</Badge>
+                      )}
+                      {ch.completed && <Badge variant="success">Watched</Badge>}
+                    </div>
                   </div>
                   <p className="text-xs font-semibold mt-1">{ch.title}</p>
                 </button>
@@ -349,16 +423,33 @@ export default function RecordedLecturesPage() {
                   Select a Chapter from {currentBook.name}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Watch YouTube playlists, check textbook PDF, and ask AI to highlight important exam topics.
+                  Watch recorded video lectures, YouTube lessons, check textbook PDF, and explore AI important topics.
                 </p>
               </Card>
             ) : (
               <Card className="p-6 space-y-5">
-                {embedUrl ? (
+                {loadingChapterLectures && !directVideoUrl && !embedUrl ? (
+                  <div className="aspect-video w-full rounded-2xl bg-slate-900 text-white flex items-center justify-center text-xs">
+                    Loading chapter video lectures...
+                  </div>
+                ) : directVideoUrl ? (
+                  <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black">
+                    <video
+                      key={directVideoUrl}
+                      src={directVideoUrl}
+                      controls
+                      playsInline
+                      className="w-full h-full object-contain bg-black"
+                    >
+                      Your browser does not support video playback.
+                    </video>
+                  </div>
+                ) : embedUrl ? (
                   <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-950">
                     <iframe
+                      key={embedUrl}
                       src={embedUrl}
-                      title={activeChapter.title}
+                      title={activeLecture?.title || activeChapter.title}
                       className="w-full h-full"
                       allowFullScreen
                     />
@@ -367,11 +458,62 @@ export default function RecordedLecturesPage() {
                   <div className="aspect-video w-full rounded-2xl bg-slate-900 text-white flex flex-col items-center justify-center p-6 text-center">
                     <Video className="w-10 h-10 text-indigo-400 mb-2" />
                     <p className="font-bold text-sm">
-                      Video Playlist Pending from Admin
+                      Recorded Lecture Not Uploaded Yet for This Chapter
                     </p>
                     <p className="text-xs text-slate-300 mt-1">
-                      You can still ask AI below to identify important exam topics &amp; practice chapter quizzes!
+                      You can still open the Books section for AI study material or ask AI for important exam topics below.
                     </p>
+                  </div>
+                )}
+
+                {chapterLectures.length > 1 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-slate-700">
+                      Lectures in Chapter {activeChapter.number} ({chapterLectures.length})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {chapterLectures.map((lec, idx) => {
+                        const isSelected =
+                          String(activeLecture?.id) === String(lec.id);
+                        const playable = hasPlayableMedia(lec);
+                        return (
+                          <button
+                            key={lec.id || idx}
+                            onClick={() => setSelectedLectureId(lec.id)}
+                            className={`text-left p-3 rounded-xl border transition-colors ${
+                              isSelected
+                                ? 'border-indigo-600 bg-indigo-50'
+                                : 'border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-900 truncate">
+                                {idx + 1}. {lec.title || `Lecture ${idx + 1}`}
+                              </span>
+                              <Badge variant={playable ? 'primary' : 'default'}>
+                                {lec.videoUrl
+                                  ? 'MP4'
+                                  : lec.youtubeUrl || lec.playlistUrl
+                                    ? 'YouTube'
+                                    : 'Notes'}
+                              </Badge>
+                            </div>
+                            <div className="flex items-center gap-3 mt-1 text-[11px] text-slate-500">
+                              {lec.teacherName && (
+                                <span className="inline-flex items-center gap-1">
+                                  <User className="w-3 h-3" /> {lec.teacherName}
+                                </span>
+                              )}
+                              {lec.durationMinutes > 0 && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Clock className="w-3 h-3" /> {lec.durationMinutes} min
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -382,8 +524,25 @@ export default function RecordedLecturesPage() {
                       {activeChapter.number}
                     </Badge>
                     <h2 className="text-xl font-bold text-slate-900 mt-2">
-                      {activeChapter.title}
+                      {activeLecture?.title || activeChapter.title}
                     </h2>
+                    {(activeLecture?.teacherName ||
+                      activeLecture?.durationMinutes > 0) && (
+                      <p className="text-xs text-slate-500 mt-1 flex items-center gap-3">
+                        {activeLecture?.teacherName && (
+                          <span className="inline-flex items-center gap-1">
+                            <User className="w-3.5 h-3.5" />
+                            {activeLecture.teacherName}
+                          </span>
+                        )}
+                        {activeLecture?.durationMinutes > 0 && (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5" />
+                            {activeLecture.durationMinutes} mins
+                          </span>
+                        )}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -396,20 +555,22 @@ export default function RecordedLecturesPage() {
                         ? 'AI Analyzing...'
                         : 'Ask AI: Important Topics'}
                     </button>
-                    <button
-                      onClick={() => handleMarkCompleted(activeLecture)}
-                      disabled={savingProgress}
-                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white ${
-                        activeLecture?.completed
-                          ? 'bg-emerald-600'
-                          : 'bg-slate-900 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Check className="w-4 h-4" />
-                      {activeLecture?.completed
-                        ? 'Completed'
-                        : 'Mark Completed'}
-                    </button>
+                    {activeLecture && (
+                      <button
+                        onClick={() => handleMarkCompleted(activeLecture)}
+                        disabled={savingProgress}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white ${
+                          activeLecture?.completed
+                            ? 'bg-emerald-600'
+                            : 'bg-slate-900 hover:bg-slate-800'
+                        }`}
+                      >
+                        <Check className="w-4 h-4" />
+                        {activeLecture?.completed
+                          ? 'Completed'
+                          : 'Mark Completed'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -463,11 +624,11 @@ export default function RecordedLecturesPage() {
                           </span>
                           <Link
                             href={`/assistant?className=${encodeURIComponent(
-                              currentClass?.name || 'Class 9'
+                              currentClass?.name || 'Class 9',
                             )}&subject=${encodeURIComponent(
-                              currentBook.name
+                              currentBook.name,
                             )}&chapter=${encodeURIComponent(
-                              activeChapter.title
+                              activeChapter.title,
                             )}&topic=${encodeURIComponent(topicName)}`}
                             className="text-indigo-600 font-semibold hover:underline inline-flex items-center gap-0.5"
                           >
@@ -476,11 +637,11 @@ export default function RecordedLecturesPage() {
                           <span className="text-slate-300">|</span>
                           <Link
                             href={`/quiz?className=${encodeURIComponent(
-                              currentClass?.name || 'Class 9'
+                              currentClass?.name || 'Class 9',
                             )}&subject=${encodeURIComponent(
-                              currentBook.name
+                              currentBook.name,
                             )}&chapter=${encodeURIComponent(
-                              activeChapter.title
+                              activeChapter.title,
                             )}&topic=${encodeURIComponent(topicName)}`}
                             className="text-emerald-700 font-semibold hover:underline inline-flex items-center gap-0.5"
                           >
@@ -498,7 +659,10 @@ export default function RecordedLecturesPage() {
                     Chapter Overview &amp; Notes
                   </p>
                   <p className="text-xs text-slate-700 whitespace-pre-line">
-                    {activeChapter.overview || activeLecture?.notes}
+                    {activeLecture?.description ||
+                      activeChapter.overview ||
+                      activeLecture?.notes ||
+                      'Select a chapter or open the Books section for full chapter study notes.'}
                   </p>
                 </div>
               </Card>

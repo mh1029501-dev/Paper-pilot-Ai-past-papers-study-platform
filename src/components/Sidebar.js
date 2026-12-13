@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   GraduationCap,
   LayoutDashboard,
+  BookOpen,
   Video,
   Bot,
   Sparkles,
@@ -19,6 +20,7 @@ import { useAuth } from '@/context/authcontext';
 
 const navItems = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
+  { name: 'Books', href: '/books', icon: BookOpen },
   { name: 'Recorded Lectures', href: '/lectures', icon: Video },
   { name: 'AI Study Assistant', href: '/assistant', icon: Bot },
   { name: 'AI Quiz Generator', href: '/quiz', icon: Sparkles },
@@ -66,7 +68,9 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
         </p>
         {navItems.map((item) => {
           const Icon = item.icon;
-          const isActive = pathname === item.href;
+          const isActive =
+            pathname === item.href ||
+            (item.href !== '/dashboard' && pathname?.startsWith(`${item.href}/`));
           return (
             <Link
               key={item.href}
