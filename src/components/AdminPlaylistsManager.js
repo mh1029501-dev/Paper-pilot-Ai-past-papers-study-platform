@@ -2,17 +2,20 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  Plus,
-  Pencil,
-  Trash2,
+  BookOpen,
   ExternalLink,
+  Edit3,
+  Trash2,
+  Search,
   CheckCircle2,
   AlertCircle,
-  Search,
-  BookOpen,
   X,
+  ListVideo,
+  PlayCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
+import { Card, Badge } from '@/components/ui/uikit';
 
 function YoutubeIcon({ className = 'w-4 h-4' }) {
   return (
@@ -27,79 +30,67 @@ function YoutubeIcon({ className = 'w-4 h-4' }) {
   );
 }
 
-const DEFAULT_CLASSES = ['Class 9', 'Class 10', 'Class 11', 'Class 12'];
-const DEFAULT_SUBJECTS = [
-  'Physics',
-  'Biology',
-  'Chemistry',
-  'Mathematics',
-  'Computer Science',
-  'English',
-  'Urdu',
-  'Pakistan Studies',
-  'Islamiat',
-];
-
-function validateYoutubePlaylistUrlClient(url) {
-  const trimmed = String(url || '').trim();
-  if (!trimmed) return 'YouTube Playlist URL is required.';
-  try {
-    const parsed = new URL(trimmed);
-    const host = parsed.hostname.toLowerCase().replace(/^(www\.|m\.)/, '');
-    if (
-      host !== 'youtube.com' &&
-      host !== 'youtu.be' &&
-      host !== 'music.youtube.com'
-    ) {
-      return 'Only valid YouTube URLs (youtube.com or youtu.be) are allowed.';
-    }
-    const listId = (parsed.searchParams.get('list') || '').trim();
-    if (!listId || !/^[a-zA-Z0-9_-]{10,}$/.test(listId)) {
-      return 'URL must be a YouTube Playlist link containing a valid "list=" parameter.';
-    }
-    return '';
-  } catch {
-    return 'Please enter a valid URL starting with https://';
-  }
-}
+const emptyForm = {
+  id: '',
+  className: 'Class 9',
+  subjectName: '',
+  bookId: '',
+  bookName: '',
+  linkType: 'complete_playlist',
+  chapterId: '',
+  chapterNumber: '',
+  chapterName: '',
+  lectureTitle: '',
+  youtubeUrl: '',
+};
 
 export default function AdminPlaylistsManager() {
-  const [playlists, setPlaylists] = useState([]);
-  const [books, setBooks] = useState([]);
-  const [classes, setClasses] = useState(DEFAULT_CLASSES);
-  const [subjects, setSubjects] = useState(DEFAULT_SUBJECTS);
+  const [classes, setClasses] = useState([]);
+  const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-
-  const [className, setClassName] = useState('Class 9');
-  const [subjectName, setSubjectName] = useState('Physics');
-  const [selectedBookOption, setSelectedBookOption] = useState('DEFAULT');
-  const [customBookName, setCustomBookName] = useState('');
-  const [playlistTitle, setPlaylistTitle] = useState('');
-  const [playlistUrl, setPlaylistUrl] = useState('');
-
-  const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [notice, setNotice] = useState({ type: '', text: '' });
+  const [confirmDeleteId, setConfirmDeleteId] = useState('');
 
-  const [filterClass, setFilterClass] = useState('ALL');
-  const [filterSubject, setFilterSubject] = useState('ALL');
+  const [form, setForm] = useState(emptyForm);
+
+  // Filters
+  const [filterClass, setFilterClass] = useState('');
+  const [filterSubject, setFilterSubject] = useState('');
+  const [filterLinkType, setFilterLinkType] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   const loadData = useCallback(async () => {
     setLoading(true);
-    setError('');
     try {
       const res = await apiFetch('/playlists/admin');
-      setPlaylists(res?.playlists || []);
-      setBooks(res?.books || []);
-      if (res?.classes?.length) setClasses(res.classes);
-      if (res?.subjects?.length) setSubjects(res.subjects);
+      const clsList = Array.isArray(res?.classes) ? res.classes : [];
+      const savedList = Array.isArray(res?.items)
+        ? res.items
+        : Array.isArray(res?.playlists)
+        ? res.playlists
+        : [];
+      setClasses(clsList);
+      setItems(savedList);
+
+      setForm((prev) => {
+        if (prev.subjectName || clsList.length === 0) return prev;
+        const firstClass = clsList[0];
+        const firstSub = firstClass?.subjects?.[0];
+        const firstBook = firstSub?.books?.[0];
+        return {
+          ...prev,
+          className: firstClass?.name || 'Class 9',
+          subjectName: firstSub?.name || '',
+          bookId: firstBook?.id || '',
+          bookName: firstBook?.title || '',
+        };
+      });
     } catch (err) {
-      setError(err.message || 'Failed to load YouTube playlists.');
+      setNotice({
+        type: 'error',
+        text: err.message || 'Failed to load recorded lectures.',
+      });
     } finally {
       setLoading(false);
     }
@@ -109,472 +100,740 @@ export default function AdminPlaylistsManager() {
     loadData();
   }, [loadData]);
 
-  const matchingBooks = useMemo(() => {
-    return books.filter(
-      (b) =>
-        b.className?.toLowerCase() === className.toLowerCase() &&
-        b.subjectName?.toLowerCase() === subjectName.toLowerCase(),
-    );
-  }, [books, className, subjectName]);
+  const selectedClassObj = useMemo(
+    () => classes.find((c) => c.name === form.className) || classes[0] || null,
+    [classes, form.className]
+  );
 
-  const resetForm = () => {
-    setEditingId(null);
-    setClassName('Class 9');
-    setSubjectName('Physics');
-    setSelectedBookOption('DEFAULT');
-    setCustomBookName('');
-    setPlaylistTitle('');
-    setPlaylistUrl('');
-    setError('');
+  const formSubjects = useMemo(
+    () => (Array.isArray(selectedClassObj?.subjects) ? selectedClassObj.subjects : []),
+    [selectedClassObj]
+  );
+
+  const selectedSubjectObj = useMemo(
+    () => formSubjects.find((s) => s.name === form.subjectName) || null,
+    [formSubjects, form.subjectName]
+  );
+
+  const formBooks = useMemo(
+    () => (Array.isArray(selectedSubjectObj?.books) ? selectedSubjectObj.books : []),
+    [selectedSubjectObj]
+  );
+
+  // Real chapters strictly for selected Class + Subject (+ Book if book-specific chapters exist)
+  const formChapters = useMemo(() => {
+    const subChapters = Array.isArray(selectedSubjectObj?.chapters)
+      ? selectedSubjectObj.chapters
+      : [];
+    if (form.bookId) {
+      const bookSpecific = subChapters.filter((ch) => ch.bookId === form.bookId);
+      if (bookSpecific.length > 0) return bookSpecific;
+    }
+    return subChapters;
+  }, [selectedSubjectObj, form.bookId]);
+
+  const filterSubjects = useMemo(() => {
+    if (!filterClass) {
+      const set = new Set();
+      classes.forEach((c) => (c.subjects || []).forEach((s) => set.add(s.name)));
+      return Array.from(set).sort();
+    }
+    const cls = classes.find((c) => c.name === filterClass);
+    return (cls?.subjects || []).map((s) => s.name);
+  }, [classes, filterClass]);
+
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
+      if (filterClass && item.className !== filterClass) return false;
+      if (filterSubject && item.subjectName !== filterSubject) return false;
+      if (filterLinkType && item.linkType !== filterLinkType) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        const hay = `${item.className} ${item.subjectName} ${item.bookName} ${item.chapterName || ''} ${item.lectureTitle || item.playlistTitle || ''} ${item.youtubeUrl || item.playlistUrl || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, filterClass, filterSubject, filterLinkType, searchQuery]);
+
+  const handleClassChange = (newClassName) => {
+    const cls = classes.find((c) => c.name === newClassName);
+    const firstSub = cls?.subjects?.[0];
+    const firstBook = firstSub?.books?.[0];
+    setForm((prev) => ({
+      ...prev,
+      className: newClassName,
+      subjectName: firstSub?.name || '',
+      bookId: firstBook?.id || '',
+      bookName: firstBook?.title || '',
+      chapterId: '',
+      chapterNumber: '',
+      chapterName: '',
+    }));
   };
 
-  const handleEdit = (item) => {
-    setError('');
-    setSuccess('');
-    setEditingId(item.id);
-    setClassName(item.className);
-    setSubjectName(item.subjectName);
-    setPlaylistTitle(item.playlistTitle || '');
-    setPlaylistUrl(item.playlistUrl || '');
+  const handleSubjectChange = (newSubjectName) => {
+    const sub = formSubjects.find((s) => s.name === newSubjectName);
+    const firstBook = sub?.books?.[0];
+    setForm((prev) => ({
+      ...prev,
+      subjectName: newSubjectName,
+      bookId: firstBook?.id || '',
+      bookName: firstBook?.title || '',
+      chapterId: '',
+      chapterNumber: '',
+      chapterName: '',
+    }));
+  };
 
-    const matchingBook = books.find(
-      (b) => b.id === item.bookId || b.title === item.bookName,
-    );
-    if (matchingBook) {
-      setSelectedBookOption(matchingBook.id);
-      setCustomBookName('');
-    } else if (
-      item.bookName === `${item.className} ${item.subjectName} Textbook`
-    ) {
-      setSelectedBookOption('DEFAULT');
-      setCustomBookName('');
-    } else {
-      setSelectedBookOption('CUSTOM');
-      setCustomBookName(item.bookName || '');
-    }
+  const handleBookChange = (newBookTitle) => {
+    const bk = formBooks.find((b) => b.title === newBookTitle);
+    setForm((prev) => ({
+      ...prev,
+      bookId: bk?.id || '',
+      bookName: newBookTitle,
+      chapterId: '',
+      chapterNumber: '',
+      chapterName: '',
+    }));
+  };
+
+  const handleChapterSelect = (chapterId) => {
+    const ch = formChapters.find((c) => c.id === chapterId);
+    setForm((prev) => ({
+      ...prev,
+      chapterId: ch?.id || '',
+      chapterNumber: ch ? ch.number : '',
+      chapterName: ch ? ch.title : '',
+    }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
-    setSuccess('');
+    setNotice({ type: '', text: '' });
 
-    const urlErr = validateYoutubePlaylistUrlClient(playlistUrl);
-    if (urlErr) {
-      setError(urlErr);
+    if (!form.className || !form.subjectName) {
+      setNotice({ type: 'error', text: 'Please select a Class and Subject.' });
       return;
     }
 
-    let resolvedBookId = null;
-    let resolvedBookName = `${className} ${subjectName} Textbook`;
+    if (form.linkType === 'chapter_wise' && !form.chapterName.trim()) {
+      setNotice({
+        type: 'error',
+        text: 'Please select a Chapter for Chapter-Wise Lecture.',
+      });
+      return;
+    }
 
-    if (selectedBookOption === 'CUSTOM') {
-      if (!customBookName.trim()) {
-        setError('Please enter a book name.');
-        return;
-      }
-      resolvedBookName = customBookName.trim();
-    } else if (selectedBookOption !== 'DEFAULT') {
-      const found = books.find((b) => b.id === selectedBookOption);
-      if (found) {
-        resolvedBookId = found.id;
-        resolvedBookName = found.title;
-      }
+    if (!form.youtubeUrl.trim()) {
+      setNotice({ type: 'error', text: 'Please paste a valid YouTube URL.' });
+      return;
     }
 
     setSaving(true);
     try {
       const payload = {
-        className,
-        subjectName,
-        bookId: resolvedBookId,
-        bookName: resolvedBookName,
-        playlistTitle:
-          playlistTitle.trim() ||
-          `Complete ${className} ${subjectName} Playlist`,
-        playlistUrl: playlistUrl.trim(),
+        className: form.className,
+        subjectName: form.subjectName,
+        bookId: form.bookId || null,
+        bookName:
+          form.bookName ||
+          `${form.className} ${form.subjectName} Textbook (Standard)`,
+        linkType: form.linkType,
+        chapterId: form.linkType === 'chapter_wise' ? form.chapterId : '',
+        chapterNumber:
+          form.linkType === 'chapter_wise' && form.chapterNumber !== ''
+            ? Number(form.chapterNumber)
+            : null,
+        chapterName:
+          form.linkType === 'chapter_wise' ? form.chapterName.trim() : '',
+        lectureTitle: form.lectureTitle.trim(),
+        playlistTitle: form.lectureTitle.trim(),
+        youtubeUrl: form.youtubeUrl.trim(),
+        playlistUrl: form.youtubeUrl.trim(),
       };
 
-      if (editingId) {
-        await apiFetch(`/playlists/admin/${editingId}`, {
+      if (form.id) {
+        const res = await apiFetch(`/playlists/admin/${form.id}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
         });
-        setSuccess('YouTube playlist updated successfully!');
+        setNotice({
+          type: 'success',
+          text: res.message || 'Updated successfully!',
+        });
       } else {
-        await apiFetch('/playlists/admin', {
+        const res = await apiFetch('/playlists/admin', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        setSuccess('YouTube playlist added and published to Student Portal!');
+        setNotice({
+          type: 'success',
+          text: res.message || 'Saved successfully!',
+        });
       }
 
-      resetForm();
+      setForm((prev) => ({
+        ...prev,
+        id: '',
+        lectureTitle: '',
+        youtubeUrl: '',
+      }));
       await loadData();
     } catch (err) {
-      setError(err.message || 'Failed to save playlist.');
+      setNotice({
+        type: 'error',
+        text: err.message || 'Failed to save YouTube link.',
+      });
     } finally {
       setSaving(false);
     }
   };
 
+  const handleEdit = (item) => {
+    setForm({
+      id: item.id,
+      className: item.className || 'Class 9',
+      subjectName: item.subjectName || '',
+      bookId: item.bookId || '',
+      bookName: item.bookName || '',
+      linkType:
+        item.linkType === 'chapter_wise' ? 'chapter_wise' : 'complete_playlist',
+      chapterId: item.chapterId || '',
+      chapterNumber:
+        item.chapterNumber !== null && item.chapterNumber !== undefined
+          ? item.chapterNumber
+          : '',
+      chapterName: item.chapterName || '',
+      lectureTitle: item.lectureTitle || item.playlistTitle || '',
+      youtubeUrl: item.youtubeUrl || item.playlistUrl || '',
+    });
+    setNotice({ type: '', text: '' });
+  };
+
   const handleDelete = async (id) => {
-    setDeletingId(id);
-    setError('');
-    setSuccess('');
     try {
       await apiFetch(`/playlists/admin/${id}`, { method: 'DELETE' });
-      setSuccess('Playlist deleted successfully.');
-      if (editingId === id) resetForm();
-      setConfirmDeleteId(null);
+      setConfirmDeleteId('');
+      if (form.id === id) {
+        setForm((prev) => ({
+          ...prev,
+          id: '',
+          lectureTitle: '',
+          youtubeUrl: '',
+        }));
+      }
+      setNotice({ type: 'success', text: 'Deleted successfully.' });
       await loadData();
     } catch (err) {
-      setError(err.message || 'Failed to delete playlist.');
-    } finally {
-      setDeletingId(null);
+      setNotice({ type: 'error', text: err.message || 'Delete failed.' });
     }
   };
 
-  const filteredPlaylists = useMemo(() => {
-    return playlists.filter((p) => {
-      if (filterClass !== 'ALL' && p.className !== filterClass) return false;
-      if (filterSubject !== 'ALL' && p.subjectName !== filterSubject)
-        return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        return (
-          p.playlistTitle?.toLowerCase().includes(q) ||
-          p.bookName?.toLowerCase().includes(q) ||
-          p.subjectName?.toLowerCase().includes(q) ||
-          p.className?.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [playlists, filterClass, filterSubject, searchQuery]);
-
   return (
-    <div className="space-y-6">
-      {error && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            {error}
-          </span>
-          <button onClick={() => setError('')} aria-label="Dismiss error">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {success && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            {success}
-          </span>
-          <button onClick={() => setSuccess('')} aria-label="Dismiss message">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-        <form
-          onSubmit={handleSubmit}
-          className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 space-y-4 h-fit shadow-sm"
+    <div className="space-y-5">
+      {notice.text && (
+        <div
+          className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 ${
+            notice.type === 'error'
+              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+          }`}
         >
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <YoutubeIcon className="w-5 h-5 text-red-600" />
-              {editingId ? 'Edit YouTube Playlist' : 'Add YouTube Playlist'}
-            </h2>
-            {editingId && (
+          <span className="inline-flex items-center gap-2">
+            {notice.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            )}
+            {notice.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setNotice({ type: '', text: '' })}
+            className="opacity-70 hover:opacity-100"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* LEFT: ADD / EDIT FORM */}
+        <Card className="p-6 space-y-4 xl:col-span-5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
+                <YoutubeIcon className="w-5 h-5 text-rose-600" />
+                {form.id
+                  ? 'Edit Recorded Lecture Link'
+                  : 'Add Recorded Lecture Link'}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Add Complete Subject Playlists and individual Chapter-Wise YouTube links.
+              </p>
+            </div>
+            {form.id && (
               <button
                 type="button"
-                onClick={resetForm}
-                className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    id: '',
+                    lectureTitle: '',
+                    youtubeUrl: '',
+                  }))
+                }
+                className="text-xs font-semibold text-slate-500 hover:text-slate-900"
               >
                 Cancel Edit
               </button>
             )}
           </div>
 
-          <p className="text-xs text-slate-500">
-            Attach a complete YouTube playlist for each Class, Subject, and Book. No video files are uploaded or hosted.
-          </p>
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            {/* 1. Class & 2. Subject */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  1. Select Class *
+                </label>
+                <select
+                  value={form.className}
+                  onChange={(e) => handleClassChange(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+                  required
+                >
+                  {classes.map((c) => (
+                    <option key={c.id || c.name} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">
-                Class *
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  2. Select Subject *
+                </label>
+                <select
+                  value={form.subjectName}
+                  onChange={(e) => handleSubjectChange(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+                  required
+                >
+                  <option value="">Select Subject</option>
+                  {formSubjects.map((s) => (
+                    <option key={s.id || s.name} value={s.name}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* 3. Book */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                3. Select Book *
               </label>
               <select
-                value={className}
-                onChange={(e) => {
-                  setClassName(e.target.value);
-                  setSelectedBookOption('DEFAULT');
-                }}
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800"
+                value={form.bookName}
+                onChange={(e) => handleBookChange(e.target.value)}
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+                required
               >
-                {classes.map((cls) => (
-                  <option key={cls} value={cls}>
-                    {cls}
+                {formBooks.length === 0 ? (
+                  <option value="">
+                    {form.subjectName
+                      ? `${form.className} ${form.subjectName} Textbook (Standard)`
+                      : 'Select subject first'}
                   </option>
-                ))}
+                ) : (
+                  formBooks.map((bk) => (
+                    <option key={bk.id || bk.title} value={bk.title}>
+                      {bk.title}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">
-                Subject *
+            {/* 4. Link Type */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
+                4. Select Link Type *
               </label>
-              <select
-                value={subjectName}
-                onChange={(e) => {
-                  setSubjectName(e.target.value);
-                  setSelectedBookOption('DEFAULT');
-                }}
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800"
-              >
-                {subjects.map((sub) => (
-                  <option key={sub} value={sub}>
-                    {sub}
-                  </option>
-                ))}
-              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      linkType: 'complete_playlist',
+                    }))
+                  }
+                  className={`p-3 rounded-xl border text-left transition-all ${
+                    form.linkType === 'complete_playlist'
+                      ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-bold">
+                    <ListVideo className="w-4 h-4 shrink-0" />
+                    Complete Playlist
+                  </div>
+                  <p
+                    className={`text-[10px] mt-0.5 ${
+                      form.linkType === 'complete_playlist'
+                        ? 'text-rose-100'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Complete subject playlist
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      linkType: 'chapter_wise',
+                    }))
+                  }
+                  className={`p-3 rounded-xl border text-left transition-all ${
+                    form.linkType === 'chapter_wise'
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-bold">
+                    <PlayCircle className="w-4 h-4 shrink-0" />
+                    Chapter-Wise Lecture
+                  </div>
+                  <p
+                    className={`text-[10px] mt-0.5 ${
+                      form.linkType === 'chapter_wise'
+                        ? 'text-indigo-100'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Individual chapter video/playlist
+                  </p>
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">
-              Relevant Book *
-            </label>
-            <select
-              value={selectedBookOption}
-              onChange={(e) => setSelectedBookOption(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800"
-            >
-              <option value="DEFAULT">
-                {className} {subjectName} Textbook (Standard)
-              </option>
-              {matchingBooks.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.title}
-                  {b.board ? ` (${b.board})` : ''}
-                </option>
-              ))}
-              <option value="CUSTOM">+ Enter Custom Book Name</option>
-            </select>
-          </div>
+            {/* Chapter Selection (for Chapter-Wise Lecture) */}
+            {form.linkType === 'chapter_wise' && (
+              <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2.5">
+                <label className="block text-[11px] font-bold text-indigo-900">
+                  Select Chapter ({form.className} {form.subjectName}) *
+                </label>
 
-          {selectedBookOption === 'CUSTOM' && (
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">
-                Custom Book Name *
+                {formChapters.length > 0 ? (
+                  <select
+                    value={form.chapterId}
+                    onChange={(e) => handleChapterSelect(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-semibold"
+                    required
+                  >
+                    <option value="">-- Choose Chapter --</option>
+                    {formChapters.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        Chapter {ch.number}: {ch.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      value={form.chapterNumber}
+                      onChange={(e) =>
+                        setForm({ ...form, chapterNumber: e.target.value })
+                      }
+                      placeholder="Ch #"
+                      className="px-2.5 py-2 bg-white border border-indigo-200 rounded-xl text-xs"
+                      required
+                    />
+                    <input
+                      type="text"
+                      value={form.chapterName}
+                      onChange={(e) =>
+                        setForm({ ...form, chapterName: e.target.value })
+                      }
+                      placeholder="Chapter Name"
+                      className="col-span-2 px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs"
+                      required
+                    />
+                  </div>
+                )}
+
+                <p className="text-[10px] text-indigo-700">
+                  You can add multiple lectures to the same chapter (Lecture 1, Lecture 2, etc.).
+                </p>
+              </div>
+            )}
+
+            {/* Lecture / Playlist Title */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                {form.linkType === 'complete_playlist'
+                  ? 'Playlist Title *'
+                  : 'Lecture Title *'}
               </label>
               <input
                 type="text"
-                value={customBookName}
-                onChange={(e) => setCustomBookName(e.target.value)}
-                placeholder={`e.g. ${className} ${subjectName} PTB New Edition`}
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
+                value={form.lectureTitle}
+                onChange={(e) =>
+                  setForm({ ...form, lectureTitle: e.target.value })
+                }
+                placeholder={
+                  form.linkType === 'complete_playlist'
+                    ? `e.g. ${form.className} ${form.subjectName || 'Physics'} Complete Playlist`
+                    : 'e.g. Lecture 1 — Chapter Introduction'
+                }
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                 required
               />
             </div>
-          )}
 
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">
-              YouTube Playlist URL *
-            </label>
-            <input
-              type="url"
-              value={playlistUrl}
-              onChange={(e) => setPlaylistUrl(e.target.value)}
-              placeholder="https://youtube.com/playlist?list=PL..."
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
-              required
-            />
-            <p className="text-[11px] text-slate-400">
-              Must be a valid YouTube playlist URL containing <code>list=</code>.
-            </p>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">
-              Playlist Title (Optional)
-            </label>
-            <input
-              type="text"
-              value={playlistTitle}
-              onChange={(e) => setPlaylistTitle(e.target.value)}
-              placeholder={`e.g. Complete ${className} ${subjectName} Video Lectures`}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            {saving
-              ? 'Saving Playlist...'
-              : editingId
-                ? 'Update Playlist'
-                : 'Save YouTube Playlist'}
-          </button>
-        </form>
-
-        <div className="lg:col-span-3 bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* YouTube URL */}
             <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Saved YouTube Playlists ({filteredPlaylists.length})
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                {form.linkType === 'complete_playlist'
+                  ? 'YouTube Playlist URL *'
+                  : 'YouTube Video or Playlist URL *'}
+              </label>
+              <input
+                type="url"
+                value={form.youtubeUrl}
+                onChange={(e) =>
+                  setForm({ ...form, youtubeUrl: e.target.value })
+                }
+                placeholder={
+                  form.linkType === 'complete_playlist'
+                    ? 'https://www.youtube.com/playlist?list=...'
+                    : 'https://www.youtube.com/watch?v=... or playlist?list=...'
+                }
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                required
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className={`w-full py-3 rounded-xl text-white text-xs font-bold transition-colors disabled:opacity-50 ${
+                form.linkType === 'complete_playlist'
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : 'bg-indigo-600 hover:bg-indigo-700'
+              }`}
+            >
+              {saving
+                ? 'Saving...'
+                : form.id
+                ? 'Update Link'
+                : form.linkType === 'complete_playlist'
+                ? 'Save Complete Subject Playlist'
+                : 'Save Chapter-Wise Lecture'}
+            </button>
+          </form>
+        </Card>
+
+        {/* RIGHT: SAVED PLAYLISTS & CHAPTER LECTURES */}
+        <Card className="p-6 space-y-4 xl:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-bold text-base text-slate-900">
+                Saved Recorded Lectures ({filteredItems.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Students see these playlists immediately in Recorded Lectures.
+                Complete Subject Playlists and Chapter-Wise Lectures live for students.
               </p>
             </div>
+            <button
+              type="button"
+              onClick={loadData}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
 
-            <div className="flex flex-wrap gap-2">
-              <select
-                value={filterClass}
-                onChange={(e) => setFilterClass(e.target.value)}
-                className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium"
-              >
-                <option value="ALL">All Classes</option>
-                {classes.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={filterSubject}
-                onChange={(e) => setFilterSubject(e.target.value)}
-                className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium"
-              >
-                <option value="ALL">All Subjects</option>
-                {subjects.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {/* Filters */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <select
+              value={filterClass}
+              onChange={(e) => {
+                setFilterClass(e.target.value);
+                setFilterSubject('');
+              }}
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+            >
+              <option value="">All Classes</option>
+              {classes.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filterSubject}
+              onChange={(e) => setFilterSubject(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+            >
+              <option value="">All Subjects</option>
+              {filterSubjects.map((sName) => (
+                <option key={sName} value={sName}>
+                  {sName}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filterLinkType}
+              onChange={(e) => setFilterLinkType(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+            >
+              <option value="">All Types</option>
+              <option value="complete_playlist">Complete Playlists</option>
+              <option value="chapter_wise">Chapter-Wise Lectures</option>
+            </select>
           </div>
 
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by class, subject, book, or title..."
-              className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+              placeholder="Search by class, subject, chapter, or title..."
+              className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
             />
           </div>
 
           {loading ? (
             <div className="py-12 text-center text-xs text-slate-500">
-              Loading YouTube playlists...
+              Loading saved lectures...
             </div>
-          ) : filteredPlaylists.length === 0 ? (
-            <div className="py-12 text-center space-y-2 border border-dashed border-slate-200 rounded-xl">
-              <YoutubeIcon className="w-8 h-8 text-slate-300 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700">
-                No playlists found
-              </p>
-              <p className="text-xs text-slate-500">
-                Add a subject YouTube playlist using the form on the left.
+          ) : filteredItems.length === 0 ? (
+            <div className="py-12 text-center border border-dashed border-slate-200 rounded-2xl">
+              <YoutubeIcon className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <p className="text-xs font-bold text-slate-700">
+                No recorded lecture links found
               </p>
             </div>
           ) : (
-            <div className="space-y-3 max-h-[560px] overflow-y-auto pr-1">
-              {filteredPlaylists.map((item) => (
-                <div
-                  key={item.id}
-                  className="p-4 rounded-xl border border-slate-200 hover:border-indigo-300 transition-colors space-y-2.5"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-bold">
-                          {item.className}
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">
-                          {item.subjectName}
-                        </span>
-                      </div>
-                      <h3 className="text-sm font-bold text-slate-900">
-                        {item.playlistTitle}
-                      </h3>
-                      <p className="text-xs text-slate-600 flex items-center gap-1.5">
-                        <BookOpen className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                        <span className="truncate">{item.bookName}</span>
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <a
-                        href={item.playlistUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="p-2 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
-                        title="Open Playlist on YouTube"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => handleEdit(item)}
-                        className="p-2 rounded-lg bg-slate-100 text-slate-700 hover:bg-indigo-50 hover:text-indigo-600"
-                        title="Edit Playlist"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      {confirmDeleteId === item.id ? (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(item.id)}
-                            disabled={deletingId === item.id}
-                            className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700"
+            <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
+              {filteredItems.map((item) => {
+                const isChapter = item.linkType === 'chapter_wise';
+                return (
+                  <div
+                    key={item.id}
+                    className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-slate-300 transition-colors space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="primary">{item.className}</Badge>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-700 text-[10px] font-bold">
+                            {item.subjectName}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                              isChapter
+                                ? 'bg-indigo-100 text-indigo-700'
+                                : 'bg-rose-100 text-rose-700'
+                            }`}
                           >
-                            {deletingId === item.id ? '...' : 'Confirm'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-semibold"
-                          >
-                            No
-                          </button>
+                            {isChapter
+                              ? 'Chapter-Wise Lecture'
+                              : 'Complete Subject Playlist'}
+                          </span>
                         </div>
-                      ) : (
+
+                        {isChapter && item.chapterName && (
+                          <p className="text-xs font-bold text-indigo-700">
+                            {item.chapterNumber
+                              ? `Chapter ${item.chapterNumber}: `
+                              : ''}
+                            {item.chapterName}
+                          </p>
+                        )}
+
+                        <h3 className="font-bold text-sm text-slate-900 leading-snug">
+                          {item.lectureTitle || item.playlistTitle}
+                        </h3>
+
+                        <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                          <BookOpen className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="truncate">{item.bookName}</span>
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <a
+                          href={item.youtubeUrl || item.playlistUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-2 rounded-lg bg-white border border-slate-200 text-rose-600 hover:bg-rose-50"
+                          title="Open on YouTube"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(item.id)}
-                          className="p-2 rounded-lg bg-slate-100 text-rose-600 hover:bg-rose-50"
-                          title="Delete Playlist"
+                          onClick={() => handleEdit(item)}
+                          className="p-2 rounded-lg bg-white border border-slate-200 text-indigo-600 hover:bg-indigo-50"
+                          title="Edit"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Edit3 className="w-3.5 h-3.5" />
                         </button>
-                      )}
+                        {confirmDeleteId === item.id ? (
+                          <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(item.id)}
+                              className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId('')}
+                              className="px-1 py-0.5 text-slate-600 text-[10px] font-semibold"
+                            >
+                              No
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(item.id)}
+                            className="p-2 rounded-lg bg-white border border-slate-200 text-rose-600 hover:bg-rose-50"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-500 truncate font-mono">
+                      {item.youtubeUrl || item.playlistUrl}
                     </div>
                   </div>
-
-                  <div className="text-[11px] text-slate-400 truncate bg-slate-50 px-3 py-1.5 rounded-lg">
-                    {item.playlistUrl}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
-        </div>
+        </Card>
       </div>
     </div>
   );
