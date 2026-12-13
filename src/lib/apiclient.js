@@ -1,3 +1,5 @@
+import { upload } from '@vercel/blob/client';
+
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
@@ -42,27 +44,16 @@ export async function apiFetch(path, options = {}) {
   return data;
 }
 
-// Direct browser -> Cloudinary signed upload (bypasses Vercel 4.5MB limit for large Book PDFs & Videos)
-export async function uploadFileDirectToCloudinary(
+async function uploadToCloudinaryFallback(
   file,
-  category = 'books',
-  onProgress = null
+  { folder = 'paperpilot/uploads', resourceType = 'auto', onProgress } = {},
 ) {
-  const isPdf =
-    file.type === 'application/pdf' ||
-    file.name.toLowerCase().endsWith('.pdf');
-  const isVideo =
-    file.type.startsWith('video/') ||
-    /\.(mp4|webm|mov|m4v)$/i.test(file.name);
-
-  const resourceType = isPdf ? 'raw' : isVideo ? 'video' : 'auto';
-
   const sig = await apiFetch('/upload/cloudinary-signature', {
     method: 'POST',
-    body: JSON.stringify({ category, resourceType }),
+    body: JSON.stringify({ folder, resourceType }),
   });
 
-  const uploadUrl = `https://api.cloudinary.com/v1_1/${sig.cloudName}/${sig.resourceType}/upload`;
+  const uploadUrl = `https://api.cloudinary.com/v1_1/${sig.cloudName}/${sig.resourceType || resourceType}/upload`;
   const formData = new FormData();
   formData.append('file', file);
   formData.append('api_key', sig.apiKey);
@@ -74,37 +65,97 @@ export async function uploadFileDirectToCloudinary(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', uploadUrl);
 
-    xhr.upload.onprogress = (evt) => {
-      if (evt.lengthComputable && typeof onProgress === 'function') {
-        const pct = Math.round((evt.loaded / evt.total) * 100);
-        onProgress(pct);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && typeof onProgress === 'function') {
+        onProgress(Math.round((event.loaded / event.total) * 100));
       }
     };
 
     xhr.onload = () => {
       try {
-        const data = JSON.parse(xhr.responseText || '{}');
-        if (xhr.status >= 200 && xhr.status < 300 && data.secure_url) {
+        const res = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300 && res.secure_url) {
           resolve({
-            url: data.secure_url,
-            publicId: data.public_id || '',
-            bytes: data.bytes || file.size || 0,
-            originalFileName: file.name,
+            url: res.secure_url,
+            publicId: res.public_id,
+            bytes: res.bytes || file.size,
+            originalFilename: res.original_filename || file.name,
           });
         } else {
           reject(
             new Error(
-              data?.error?.message || `Cloudinary upload failed (${xhr.status})`
-            )
+              res?.error?.message ||
+                `Cloud upload failed with status ${xhr.status}`,
+            ),
           );
         }
       } catch {
-        reject(new Error('Invalid response from Cloudinary upload.'));
+        reject(new Error('Invalid response from cloud upload server.'));
       }
     };
 
-    xhr.onerror = () =>
-      reject(new Error('Network error while uploading file to Cloudinary.'));
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading file to cloud.'));
+    };
+
     xhr.send(formData);
   });
+}
+
+export async function uploadFileDirectToCloudinary(
+  file,
+  { folder = 'paperpilot/uploads', resourceType = 'auto', onProgress } = {},
+) {
+  const token = getStoredToken();
+  const safeFolder = (folder || 'paperpilot/uploads').replace(/^\/+|\/+$/g, '');
+  const safeName = (file?.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const pathname = `${safeFolder}/${Date.now()}-${safeName}`;
+
+  try {
+    const blob = await upload(pathname, file, {
+      access: 'public',
+      handleUploadUrl: '/api/blob-upload',
+      multipart: true,
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      clientPayload: JSON.stringify({ token }),
+      onUploadProgress: (progressEvent) => {
+        if (typeof onProgress === 'function') {
+          onProgress(Math.round(progressEvent?.percentage || 0));
+        }
+      },
+    });
+
+    if (typeof onProgress === 'function') {
+      onProgress(100);
+    }
+
+    return {
+      url: blob.url,
+      publicId: blob.pathname || pathname,
+      bytes: file.size,
+      originalFilename: file.name,
+    };
+  } catch (err) {
+    const msg = err?.message || '';
+    const blobNotSetup =
+      msg.includes('BLOB_NOT_CONFIGURED') ||
+      msg.includes('503') ||
+      msg.includes('BLOB_READ_WRITE_TOKEN');
+
+    if (blobNotSetup && file.size <= 9.5 * 1024 * 1024) {
+      return uploadToCloudinaryFallback(file, {
+        folder,
+        resourceType,
+        onProgress,
+      });
+    }
+
+    if (blobNotSetup) {
+      throw new Error(
+        'Bari file (10 MB se zyada) upload karne ke liye Vercel Dashboard -> paper-pilot-ai -> Storage -> Create Public Blob Store connect karein aur redeploy karein.',
+      );
+    }
+
+    throw err;
+  }
 }
