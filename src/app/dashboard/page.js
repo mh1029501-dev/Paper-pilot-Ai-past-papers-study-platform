@@ -11,6 +11,9 @@ import {
   ArrowRight,
   User,
   Award,
+  TrendingUp,
+  Play,
+  BookOpen,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
 import { Card, Badge, ProgressBar, Modal } from '@/components/ui/uikit';
@@ -21,7 +24,7 @@ import GeneratedPaperView, {
 const quickModules = [
   { title: 'Recorded Lectures', href: '/lectures', icon: Video, note: 'Books, chapters & videos' },
   { title: 'AI Study Assistant', href: '/assistant', icon: Bot, note: 'Ask syllabus questions' },
-  { title: 'AI Quiz Generator', href: '/quiz', icon: Sparkles, note: 'Practice AI quizzes' },
+  { title: 'AI Quiz Generator', href: '/quiz', icon: Sparkles, note: 'Read textbook & take quiz' },
   { title: 'Past Paper Analysis', href: '/past-papers', icon: FileText, note: 'Upload & analyze papers' },
   { title: 'Weakness Detection', href: '/weakness', icon: Target, note: 'Review weak topics' },
 ];
@@ -70,10 +73,12 @@ export default function StudentDashboardPage() {
     user,
     profile,
     stats,
-    recentQuizzes,
-    recentLectures,
+    recentQuizzes = [],
+    recentLectures = [],
     weakTopics = [],
     strongTopics = [],
+    chapterPerformance = [],
+    recommendedLectures = [],
     publishedPapers = [],
   } = data;
 
@@ -113,11 +118,11 @@ export default function StudentDashboardPage() {
 
         <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
           <Link
-            href="/past-papers?tab=personalized"
+            href="/quiz"
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-semibold text-white"
           >
-            <Sparkles className="w-4 h-4" />
-            Personalized Paper
+            <BookOpen className="w-4 h-4" />
+            Textbook Quiz
           </Link>
           <Link
             href="/profile"
@@ -131,7 +136,7 @@ export default function StudentDashboardPage() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <Card className="p-4">
-          <p className="text-xs font-medium text-slate-500">Performance Score</p>
+          <p className="text-xs font-medium text-slate-500">Average Quiz Score</p>
           <div className="flex items-center gap-2 mt-1">
             <p className="text-2xl font-bold text-emerald-600">
               {stats.avgQuizScore}%
@@ -139,7 +144,7 @@ export default function StudentDashboardPage() {
             <LearningLevelBadge level={stats.learningLevel} />
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            {stats.completedQuizzes} Quizzes Completed
+            {stats.completedQuizzes} Quizzes Attempted
           </p>
         </Card>
         <Card className="p-4">
@@ -202,6 +207,110 @@ export default function StudentDashboardPage() {
         })}
       </div>
 
+      {/* Chapter-Wise Performance & Improvement + Recommended Lectures */}
+      {(chapterPerformance.length > 0 || recommendedLectures.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-indigo-600" />
+                Chapter-Wise Performance & Improvement
+              </h3>
+              <Link href="/quiz" className="text-xs text-indigo-600 font-semibold">
+                Practice Chapter
+              </Link>
+            </div>
+            {chapterPerformance.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4">
+                Take textbook quizzes to track chapter-wise scores and improvement.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {chapterPerformance.map((ch, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        {ch.chapter}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {ch.className} • {ch.subject} • {ch.attempts} attempt
+                        {ch.attempts === 1 ? '' : 's'} • Best: {ch.bestScore}%
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-xs font-extrabold text-indigo-700">
+                        {ch.latestScore}%
+                      </p>
+                      {ch.attempts > 1 && (
+                        <p
+                          className={`text-[10px] font-bold ${
+                            ch.improvement > 0
+                              ? 'text-emerald-600'
+                              : ch.improvement < 0
+                              ? 'text-rose-600'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {ch.improvement > 0
+                            ? `+${ch.improvement}% improved`
+                            : ch.improvement < 0
+                            ? `${ch.improvement}%`
+                            : 'Steady'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                <Play className="w-4 h-4 text-rose-600" />
+                Recommended Lectures For Your Weak Topics
+              </h3>
+              <Link href="/lectures" className="text-xs text-indigo-600 font-semibold">
+                All Lectures
+              </Link>
+            </div>
+            {recommendedLectures.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4">
+                Complete a textbook quiz and matching lectures from Admin Panel will appear here automatically.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {recommendedLectures.map((lec, idx) => (
+                  <a
+                    key={idx}
+                    href={lec.youtubeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-3 rounded-xl bg-rose-50/50 border border-rose-100 hover:border-rose-300 flex items-center justify-between gap-3 transition-all"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        {lec.title}
+                      </p>
+                      <p className="text-[11px] text-rose-700 truncate">
+                        {lec.subject} • {lec.matchedTopic || lec.chapter}
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold shrink-0">
+                      Watch
+                    </span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-5 space-y-3">
           <div className="flex items-center justify-between">
@@ -212,7 +321,7 @@ export default function StudentDashboardPage() {
           </div>
           {recentQuizzes.length === 0 ? (
             <p className="text-xs text-slate-500 py-4">
-              No quizzes attempted yet. Generate your first AI quiz to see scores here.
+              No quizzes attempted yet. Generate your first textbook quiz to see scores here.
             </p>
           ) : (
             <div className="space-y-2.5">
@@ -221,9 +330,13 @@ export default function StudentDashboardPage() {
                   key={q._id}
                   className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between"
                 >
-                  <div>
-                    <p className="text-xs font-bold text-slate-900">{q.subject}</p>
-                    <p className="text-[11px] text-slate-500">{q.chapter}</p>
+                  <div className="min-w-0 pr-2">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {q.subject}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {q.chapter}
+                    </p>
                   </div>
                   <Badge variant={q.percentage < 50 ? 'danger' : 'success'}>
                     {q.percentage}%

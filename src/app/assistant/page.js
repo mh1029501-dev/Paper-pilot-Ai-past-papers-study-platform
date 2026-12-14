@@ -4,37 +4,194 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Bot,
   Send,
-  Sparkles,
   Plus,
   Trash2,
   MessageSquare,
   Copy,
   Check,
-  BookOpen,
+  Sparkles,
+  Code2,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
+import { useAuth } from '@/context/authcontext';
 import { Card } from '@/components/ui/uikit';
 
-const ALLOWED_CLASSES = ['Class 9', 'Class 10', 'Class 11', 'Class 12'];
-
-const suggestedPrompts = [
-  'List all chapters of this book with chapter numbers.',
-  'Explain this chapter in easy Roman Urdu.',
-  'Give important board short questions with answers.',
-  'Solve an important numerical step by step.',
-  'Summarize the key formulas and definitions.',
+const STARTER_CARDS = [
+  {
+    title: 'Latest Book Chapters',
+    prompt:
+      'Class 9 Computer Science (New Syllabus 2025-2026) ke saare chapters ke naam batao',
+  },
+  {
+    title: 'Step-by-Step Numerical',
+    prompt:
+      'Class 9 Physics ka ek important Kinematics numerical step-by-step solve karke samjhao',
+  },
+  {
+    title: 'Coding & Practical Help',
+    prompt:
+      'Mujhe ek clean HTML + CSS student profile page ka complete code do',
+  },
+  {
+    title: 'Board Exam Preparation',
+    prompt:
+      'Class 10 Chemistry ke most important short questions aur formulas batao',
+  },
 ];
 
+function renderInlineMarkdown(text) {
+  const parts = String(text || '').split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={i} className="font-bold text-slate-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={i}
+          className="px-1.5 py-0.5 rounded bg-slate-200/80 text-indigo-800 font-mono text-[12px]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+function FormattedMessage({ content, isUser }) {
+  const [copiedBlock, setCopiedBlock] = useState(null);
+
+  if (isUser) {
+    return <div className="whitespace-pre-wrap leading-relaxed">{content}</div>;
+  }
+
+  const segments = String(content || '').split(/(```[\s\S]*?```)/g);
+
+  const handleCopyCode = (idx, codeText) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(codeText);
+    }
+    setCopiedBlock(idx);
+    setTimeout(() => setCopiedBlock(null), 1500);
+  };
+
+  return (
+    <div className="space-y-2.5 leading-relaxed">
+      {segments.map((seg, segIdx) => {
+        if (seg.startsWith('```') && seg.endsWith('```')) {
+          const inner = seg.slice(3, -3);
+          const firstNewline = inner.indexOf('\n');
+          const lang =
+            firstNewline !== -1 ? inner.slice(0, firstNewline).trim() : 'code';
+          const code =
+            firstNewline !== -1 ? inner.slice(firstNewline + 1).trim() : inner.trim();
+
+          return (
+            <div
+              key={segIdx}
+              className="rounded-xl overflow-hidden border border-slate-700 bg-slate-900 text-slate-100 my-2"
+            >
+              <div className="flex items-center justify-between px-3.5 py-2 bg-slate-800 border-b border-slate-700 text-[11px]">
+                <span className="font-mono font-semibold text-indigo-300 flex items-center gap-1.5 uppercase">
+                  <Code2 className="w-3.5 h-3.5" />
+                  {lang || 'code'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleCopyCode(segIdx, code)}
+                  className="inline-flex items-center gap-1 text-slate-300 hover:text-white font-medium"
+                >
+                  {copiedBlock === segIdx ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" /> Copy Code
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="p-3.5 overflow-x-auto text-xs font-mono leading-relaxed">
+                <code>{code}</code>
+              </pre>
+            </div>
+          );
+        }
+
+        const lines = seg.split('\n');
+        return (
+          <div key={segIdx} className="space-y-1.5">
+            {lines.map((rawLine, lineIdx) => {
+              const line = rawLine.trim();
+              if (!line) return <div key={lineIdx} className="h-1" />;
+
+              if (line.startsWith('### ')) {
+                return (
+                  <h4
+                    key={lineIdx}
+                    className="font-bold text-sm text-slate-900 pt-1"
+                  >
+                    {renderInlineMarkdown(line.slice(4))}
+                  </h4>
+                );
+              }
+              if (line.startsWith('## ')) {
+                return (
+                  <h3
+                    key={lineIdx}
+                    className="font-bold text-base text-slate-900 pt-1.5"
+                  >
+                    {renderInlineMarkdown(line.slice(3))}
+                  </h3>
+                );
+              }
+              if (/^[-*•]\s+/.test(line)) {
+                return (
+                  <div key={lineIdx} className="flex items-start gap-2 pl-1">
+                    <span className="text-indigo-600 font-bold mt-0.5">•</span>
+                    <span className="flex-1">
+                      {renderInlineMarkdown(line.replace(/^[-*•]\s+/, ''))}
+                    </span>
+                  </div>
+                );
+              }
+              const numMatch = line.match(/^(\d+)[.)]\s+(.*)$/);
+              if (numMatch) {
+                return (
+                  <div key={lineIdx} className="flex items-start gap-2 pl-1">
+                    <span className="text-indigo-600 font-bold shrink-0">
+                      {numMatch[1]}.
+                    </span>
+                    <span className="flex-1">
+                      {renderInlineMarkdown(numMatch[2])}
+                    </span>
+                  </div>
+                );
+              }
+
+              return (
+                <p key={lineIdx} className="text-slate-800">
+                  {renderInlineMarkdown(line)}
+                </p>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function AssistantPage() {
-  const [curriculum, setCurriculum] = useState([]);
+  const { profile } = useAuth();
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState('');
-  const [context, setContext] = useState({
-    className: 'Class 9',
-    subject: 'Physics',
-    chapter: 'All Chapters',
-    topic: '',
-  });
   const [input, setInput] = useState('');
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
@@ -42,169 +199,49 @@ export default function AssistantPage() {
   const [error, setError] = useState('');
   const messagesEndRef = useRef(null);
 
-  const loadData = useCallback(async () => {
+  const createEmptyStarter = useCallback(() => {
+    const starterId = `session-${Date.now()}`;
+    return {
+      id: starterId,
+      title: 'New Study Chat',
+      messages: [],
+    };
+  }, []);
+
+  const loadSessions = useCallback(async () => {
     try {
-      const [list, curr] = await Promise.all([
-        apiFetch('/assistant/sessions'),
-        apiFetch('/lectures/curriculum'),
-      ]);
-
-      const filteredClasses = (curr.classes || [])
-        .filter((c) => ALLOWED_CLASSES.includes(c.name))
-        .sort(
-          (a, b) =>
-            ALLOWED_CLASSES.indexOf(a.name) - ALLOWED_CLASSES.indexOf(b.name),
-        );
-
-      const finalClasses =
-        filteredClasses.length > 0 ? filteredClasses : curr.classes || [];
-      setCurriculum(finalClasses);
-
+      const list = await apiFetch('/assistant/sessions');
       if (Array.isArray(list) && list.length > 0) {
         setSessions(list);
         setActiveId((prev) => prev || list[0].id);
       } else {
-        const starterId = `session-${Date.now()}`;
-        setSessions([
-          {
-            id: starterId,
-            title: 'New Study Chat',
-            className: 'Class 9',
-            subject: 'Physics',
-            chapter: 'All Chapters',
-            topic: '',
-            messages: [
-              {
-                id: 'welcome',
-                role: 'assistant',
-                time: 'Now',
-                content:
-                  'Assalam-o-Alaikum! Upar se apni Class (9th–12th), Subject aur Chapter select karein aur apna sawal English, Urdu, ya Roman Urdu mein poochein — main bilkul aapke sawal ke mutabiq exact jawab doonga.',
-              },
-            ],
-          },
-        ]);
-        setActiveId(starterId);
+        const fresh = createEmptyStarter();
+        setSessions([fresh]);
+        setActiveId(fresh.id);
       }
-
-      return finalClasses;
     } catch (err) {
-      setError(err.message);
-      return [];
+      setError(err.message || 'Failed to load chat history');
     } finally {
       setLoadingHistory(false);
     }
-  }, []);
+  }, [createEmptyStarter]);
 
   useEffect(() => {
-    let urlCls = '';
-    let urlSubj = '';
-    let urlCh = '';
-    let urlTop = '';
-
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      urlCls = params.get('className') || '';
-      urlSubj = params.get('subject') || '';
-      urlCh = params.get('chapter') || '';
-      urlTop = params.get('topic') || '';
-    }
-
-    loadData().then((classes) => {
-      if (!classes || classes.length === 0) return;
-      const clsObj =
-        classes.find((c) => c.name === (urlCls || 'Class 9')) || classes[0];
-      const bookObj =
-        clsObj?.books?.find((b) => b.name === (urlSubj || 'Physics')) ||
-        clsObj?.books?.[0];
-      const chMatch = urlCh
-        ? bookObj?.chapters?.find(
-            (ch) => ch.title.toLowerCase() === urlCh.toLowerCase(),
-          )
-        : null;
-
-      setContext({
-        className: clsObj?.name || 'Class 9',
-        subject: bookObj?.name || 'Physics',
-        chapter: chMatch
-          ? chMatch.title
-          : bookObj?.chapters?.[0]?.title || 'All Chapters',
-        topic: urlTop || '',
-      });
-    });
-  }, [loadData]);
+    loadSessions();
+  }, [loadSessions]);
 
   const activeSession =
     sessions.find((s) => s.id === activeId) || sessions[0] || null;
-
-  const activeClassObj =
-    curriculum.find((c) => c.name === context.className) || curriculum[0];
-  const books = activeClassObj?.books || [];
-  const activeBookObj =
-    books.find((b) => b.name === context.subject) || books[0];
-  const chapters = activeBookObj?.chapters || [];
-  const activeChapterObj = chapters.find((ch) => ch.title === context.chapter);
-  const topicSuggestions =
-    activeChapterObj?.importantTopics?.length > 0
-      ? activeChapterObj.importantTopics
-      : activeChapterObj?.topics || [];
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeSession?.messages?.length, isTyping]);
 
-  const handleClassChange = (nextClassName) => {
-    const nextClsObj =
-      curriculum.find((c) => c.name === nextClassName) || curriculum[0];
-    const nextBookObj = nextClsObj?.books?.[0];
-    setContext({
-      className: nextClassName,
-      subject: nextBookObj?.name || 'Physics',
-      chapter: nextBookObj?.chapters?.[0]?.title || 'All Chapters',
-      topic: '',
-    });
-  };
-
-  const handleSubjectChange = (nextSubjectName) => {
-    const nextBookObj =
-      books.find((b) => b.name === nextSubjectName) || books[0];
-    setContext({
-      className: context.className,
-      subject: nextSubjectName,
-      chapter: nextBookObj?.chapters?.[0]?.title || 'All Chapters',
-      topic: '',
-    });
-  };
-
-  const handleChapterChange = (nextChapter) => {
-    setContext({
-      ...context,
-      chapter: nextChapter,
-      topic: '',
-    });
-  };
-
   const createNewChat = () => {
-    const newId = `session-${Date.now()}`;
-    const fresh = {
-      id: newId,
-      title: `${context.className} ${context.subject}`,
-      ...context,
-      messages: [
-        {
-          id: `welcome-${Date.now()}`,
-          role: 'assistant',
-          time: 'Now',
-          content: `New study chat ready for ${context.className} ${context.subject}${
-            context.chapter && context.chapter !== 'All Chapters'
-              ? ` (${context.chapter})`
-              : ''
-          }. Apna sawal English, Urdu, ya Roman Urdu mein poochein!`,
-        },
-      ],
-    };
+    const fresh = createEmptyStarter();
     setSessions((prev) => [fresh, ...prev]);
-    setActiveId(newId);
+    setActiveId(fresh.id);
+    setError('');
   };
 
   const deleteSession = async (sessionId) => {
@@ -214,7 +251,9 @@ export default function AssistantPage() {
       });
       const remaining = sessions.filter((s) => s.id !== sessionId);
       if (remaining.length === 0) {
-        await loadData();
+        const fresh = createEmptyStarter();
+        setSessions([fresh]);
+        setActiveId(fresh.id);
       } else {
         setSessions(remaining);
         if (activeId === sessionId) setActiveId(remaining[0].id);
@@ -242,13 +281,20 @@ export default function AssistantPage() {
     };
 
     const currentSessionId = activeSession.id;
+    const nextAutoTitle =
+      activeSession.title === 'New Study Chat'
+        ? query.length > 42
+          ? `${query.slice(0, 42).trim()}...`
+          : query
+        : activeSession.title;
+
     setSessions((prev) =>
       prev.map((s) =>
         s.id === currentSessionId
           ? {
               ...s,
-              title: `${context.className} ${context.subject}`,
-              messages: [...s.messages, tempUserMsg],
+              title: nextAutoTitle,
+              messages: [...(s.messages || []), tempUserMsg],
             }
           : s,
       ),
@@ -261,11 +307,7 @@ export default function AssistantPage() {
         method: 'POST',
         body: JSON.stringify({
           sessionId: currentSessionId,
-          sessionTitle: `${context.className} ${context.subject}`,
-          className: context.className,
-          subject: context.subject,
-          chapter: context.chapter,
-          topic: context.topic,
+          sessionTitle: nextAutoTitle,
           message: query,
         }),
       });
@@ -273,7 +315,11 @@ export default function AssistantPage() {
       setSessions((prev) =>
         prev.map((s) =>
           s.id === currentSessionId
-            ? { ...s, messages: [...s.messages, res.reply] }
+            ? {
+                ...s,
+                title: res.sessionTitle || s.title,
+                messages: [...(s.messages || []), res.reply],
+              }
             : s,
         ),
       );
@@ -292,16 +338,33 @@ export default function AssistantPage() {
     setTimeout(() => setCopiedId(null), 1500);
   };
 
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  };
+
+  const hasMessages = (activeSession?.messages || []).length > 0;
+
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-          <Bot className="w-6 h-6 text-indigo-600" />
-          AI Study Assistant (Class 9th–12th Personal Tutor)
-        </h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Grounded in exact Class 9–12 chapters &amp; textbooks. Ask in English, Urdu, or Roman Urdu and get the exact answer format you need.
-        </p>
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+            <Bot className="w-6 h-6 text-indigo-600" />
+            AI Study Assistant
+          </h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Ask anything about Class 9–12 books, latest chapters, numericals, coding, or board exams — in English, Urdu, or Roman Urdu.
+          </p>
+        </div>
+        {profile?.className && (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-semibold text-indigo-700 self-start">
+            <Sparkles className="w-3.5 h-3.5" />
+            {profile.className} • {profile.boardName || 'Pakistani Board'}
+          </div>
+        )}
       </div>
 
       {error && (
@@ -312,7 +375,7 @@ export default function AssistantPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
         {/* Left Sidebar: Saved Chats */}
-        <Card className="p-4 flex flex-col gap-3 h-fit lg:h-[680px]">
+        <Card className="p-4 flex flex-col gap-3 h-fit lg:h-[670px]">
           <button
             onClick={createNewChat}
             className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold py-2.5 rounded-xl"
@@ -333,7 +396,7 @@ export default function AssistantPage() {
                 <div
                   key={s.id}
                   onClick={() => setActiveId(s.id)}
-                  className={`flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer ${
+                  className={`flex items-center justify-between gap-2 p-2.5 rounded-xl cursor-pointer transition-colors ${
                     s.id === activeSession?.id
                       ? 'bg-indigo-50 text-indigo-800'
                       : 'hover:bg-slate-50 text-slate-700'
@@ -361,142 +424,90 @@ export default function AssistantPage() {
           </div>
         </Card>
 
-        {/* Main Chat Panel */}
-        <Card className="lg:col-span-3 flex flex-col h-[680px] overflow-hidden">
-          {/* Class -> Subject -> Chapter -> Topic Context Selectors */}
-          <div className="p-3.5 border-b border-slate-100 bg-slate-50 space-y-2.5">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <select
-                value={context.className}
-                onChange={(e) => handleClassChange(e.target.value)}
-                className="px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
-              >
-                {curriculum.map((c) => (
-                  <option key={c.id} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+        {/* Main Clean Chat Panel (Zero Cluttered Dropdown Boxes) */}
+        <Card className="lg:col-span-3 flex flex-col h-[670px] overflow-hidden">
+          {/* Messages Container */}
+          <div className="flex-1 overflow-y-auto p-5 space-y-5">
+            {!hasMessages ? (
+              <div className="h-full flex flex-col items-center justify-center text-center max-w-xl mx-auto space-y-6 py-8">
+                <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+                  <Bot className="w-7 h-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-xl font-bold text-slate-900">
+                    How can I help you study today?
+                  </h2>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Kisi bhi class (9th, 10th, 11th, 12th), book, chapter, numerical, formula, past paper ya coding ka sawal seedha neeche likhein — English, Urdu ya Roman Urdu mein!
+                  </p>
+                </div>
 
-              <select
-                value={context.subject}
-                onChange={(e) => handleSubjectChange(e.target.value)}
-                className="px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
-              >
-                {books.map((b) => (
-                  <option key={b.id} value={b.name}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={context.chapter}
-                onChange={(e) => handleChapterChange(e.target.value)}
-                className="px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
-              >
-                <option value="All Chapters">
-                  All Chapters ({chapters.length})
-                </option>
-                {chapters.map((ch) => (
-                  <option key={ch.id} value={ch.title}>
-                    Ch {ch.number}: {ch.title}
-                  </option>
-                ))}
-              </select>
-
-              <input
-                type="text"
-                value={context.topic}
-                onChange={(e) =>
-                  setContext({ ...context, topic: e.target.value })
-                }
-                placeholder="Topic (optional)..."
-                className="px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs"
-              />
-            </div>
-
-            {topicSuggestions.length > 0 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                <BookOpen className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                <span className="text-[11px] font-semibold text-slate-500 shrink-0">
-                  Topics:
-                </span>
-                {topicSuggestions.slice(0, 7).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setContext({ ...context, topic: t })}
-                    className={`shrink-0 text-[11px] px-2.5 py-0.5 rounded-full border transition-colors ${
-                      context.topic === t
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full text-left">
+                  {STARTER_CARDS.map((card) => (
+                    <button
+                      key={card.title}
+                      type="button"
+                      onClick={() => handleSend(card.prompt)}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-indigo-50 hover:border-indigo-300 transition-all space-y-1"
+                    >
+                      <p className="text-xs font-bold text-slate-900">
+                        {card.title}
+                      </p>
+                      <p className="text-[11px] text-slate-600 line-clamp-2">
+                        {card.prompt}
+                      </p>
+                    </button>
+                  ))}
+                </div>
               </div>
-            )}
-          </div>
-
-          {/* Quick Prompts */}
-          <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center gap-2 overflow-x-auto">
-            <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-            {suggestedPrompts.map((p) => (
-              <button
-                key={p}
-                onClick={() => handleSend(p)}
-                className="shrink-0 text-[11px] font-medium bg-slate-50 hover:bg-indigo-50 border border-slate-200 px-3 py-1 rounded-full"
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-
-          {/* Messages */}
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
-            {(activeSession?.messages || []).map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${
-                  msg.role === 'user' ? 'items-end' : 'items-start'
-                }`}
-              >
+            ) : (
+              (activeSession?.messages || []).map((msg) => (
                 <div
-                  className={`max-w-[85%] sm:max-w-[80%] rounded-2xl px-4 py-3 text-sm whitespace-pre-line leading-relaxed ${
-                    msg.role === 'user'
-                      ? 'bg-indigo-600 text-white rounded-br-none'
-                      : 'bg-slate-100 text-slate-800 rounded-bl-none'
+                  key={msg.id}
+                  className={`flex flex-col ${
+                    msg.role === 'user' ? 'items-end' : 'items-start'
                   }`}
                 >
-                  {msg.content}
+                  <div
+                    className={`max-w-[90%] sm:max-w-[82%] rounded-2xl px-4 py-3.5 text-sm ${
+                      msg.role === 'user'
+                        ? 'bg-indigo-600 text-white rounded-br-none'
+                        : 'bg-slate-100/90 border border-slate-200/80 text-slate-800 rounded-bl-none'
+                    }`}
+                  >
+                    <FormattedMessage
+                      content={msg.content}
+                      isUser={msg.role === 'user'}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 mt-1 px-1">
+                    <span className="text-[10px] text-slate-400">
+                      {msg.time}
+                    </span>
+                    {msg.role === 'assistant' && (
+                      <button
+                        onClick={() => copyText(msg.id, msg.content)}
+                        className="text-[10px] text-slate-400 hover:text-indigo-600 inline-flex items-center gap-1"
+                      >
+                        {copiedId === msg.id ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-600" /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" /> Copy
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 mt-1 px-1">
-                  <span className="text-[10px] text-slate-400">{msg.time}</span>
-                  {msg.role === 'assistant' && (
-                    <button
-                      onClick={() => copyText(msg.id, msg.content)}
-                      className="text-[10px] text-slate-400 hover:text-indigo-600 inline-flex items-center gap-1"
-                    >
-                      {copiedId === msg.id ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-600" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" /> Copy
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              ))
+            )}
 
             {isTyping && (
               <div className="flex items-start">
-                <div className="bg-slate-100 rounded-2xl rounded-bl-none px-4 py-3 flex items-center gap-1.5">
+                <div className="bg-slate-100 border border-slate-200 rounded-2xl rounded-bl-none px-4 py-3 flex items-center gap-1.5">
                   <span className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce" />
                   <span className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce delay-100" />
                   <span className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce delay-200" />
@@ -506,25 +517,26 @@ export default function AssistantPage() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Input Bar */}
+          {/* Clean Chat Input Bar */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleSend();
             }}
-            className="p-4 border-t border-slate-100 bg-white flex items-center gap-3"
+            className="p-4 border-t border-slate-100 bg-white flex items-end gap-3"
           >
-            <input
-              type="text"
+            <textarea
+              rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={`Ask about ${context.className} ${context.subject} (${context.chapter}) in English, Urdu, or Roman Urdu...`}
-              className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              onKeyDown={handleKeyDown}
+              placeholder="Ask any Class 9–12 study question, book chapters, numerical, or code..."
+              className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm resize-none max-h-32 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <button
               type="submit"
               disabled={!input.trim() || isTyping}
-              className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold px-4 py-2.5 rounded-xl text-sm"
+              className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold px-4 py-2.5 rounded-xl text-sm shrink-0"
             >
               Send
               <Send className="w-4 h-4" />

@@ -1,402 +1,643 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import {
   BookOpen,
-  ExternalLink,
   Upload,
   Trash2,
-  RefreshCw,
+  Edit3,
+  Plus,
+  Loader2,
   CheckCircle2,
   AlertCircle,
+  Sparkles,
+  RefreshCw,
+  Sliders,
+  ExternalLink,
   X,
 } from 'lucide-react';
-import {
-  apiFetch,
-  uploadFileDirectToCloudinary,
-} from '@/lib/apiclient';
-import { Card } from '@/components/ui/uikit';
+import { apiFetch, uploadFileDirectToCloudinary } from '@/lib/apiclient';
+import { Card, Badge, ProgressBar, Modal } from '@/components/ui/uikit';
 
-const ALLOWED_CLASSES = ['Class 9', 'Class 10', 'Class 11', 'Class 12'];
-
-const normalizeClassName = (name) => {
-  const clean = String(name || '').trim();
-  const match = clean.match(/(\d+)/);
-  if (match && ['9', '10', '11', '12'].includes(match[1])) {
-    return `Class ${match[1]}`;
-  }
-  return clean;
+const STATUS_BADGES = {
+  UPLOADED: { label: 'Uploaded (Not Processed)', variant: 'neutral' },
+  PROCESSING: { label: 'Processing...', variant: 'warning' },
+  EXTRACTING_PAGES: { label: 'Extracting Pages...', variant: 'warning' },
+  DETECTING_CHAPTERS: { label: 'Detecting Chapters...', variant: 'warning' },
+  EXTRACTING_TOPICS: { label: 'Extracting Topics...', variant: 'warning' },
+  GENERATING_EMBEDDINGS: { label: 'Generating Embeddings...', variant: 'warning' },
+  COMPLETED: { label: 'AI Processed & Ready', variant: 'success' },
+  FAILED: { label: 'Processing Failed', variant: 'danger' },
 };
 
 export default function AdminSimpleBooksManager() {
-  const [booksMeta, setBooksMeta] = useState({ classes: [] });
-  const [books, setBooks] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [selectedClass, setSelectedClass] = useState('Class 9');
-  const [uploadingSubjectId, setUploadingSubjectId] = useState('');
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [confirmDeleteBookId, setConfirmDeleteBookId] = useState('');
-  const [notice, setNotice] = useState({ type: '', text: '' });
+  const [classes, setClasses] = useState([]);
+  const [books, setBooks] = useState([]);
+  const [bookStatuses, setBookStatuses] = useState({});
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
-  const loadBooks = useCallback(async () => {
+  // Upload / Edit Form State
+  const [editingId, setEditingId] = useState(null);
+  const [classId, setClassId] = useState('');
+  const [subjectId, setSubjectId] = useState('');
+  const [title, setTitle] = useState('');
+  const [author, setAuthor] = useState('');
+  const [edition, setEdition] = useState('');
+  const [description, setDescription] = useState('');
+  const [pdfUrl, setPdfUrl] = useState('');
+  const [pdfFile, setPdfFile] = useState(null);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [saving, setSaving] = useState(false);
+
+  // AI Processing State
+  const [processingBookId, setProcessingBookId] = useState(null);
+  const [liveProcessText, setLiveProcessText] = useState('');
+  const [liveProcessPct, setLiveProcessPct] = useState(0);
+
+  // Chapter Page-Range Editor Modal
+  const [chaptersModalBook, setChaptersModalBook] = useState(null);
+  const [modalChapters, setModalChapters] = useState([]);
+  const [modalLoading, setModalLoading] = useState(false);
+  const [savingChapterId, setSavingChapterId] = useState(null);
+  const [reExtractingChapterId, setReExtractingChapterId] = useState(null);
+
+  const loadData = async () => {
     setLoading(true);
+    setError('');
     try {
       const [metaRes, booksRes] = await Promise.all([
         apiFetch('/books/meta'),
         apiFetch('/books/admin'),
       ]);
-      setBooksMeta(metaRes || { classes: [] });
-      setBooks(Array.isArray(booksRes?.books) ? booksRes.books : []);
+      const clsList = metaRes.classes || [];
+      setClasses(clsList);
+      const bookList = booksRes.books || [];
+      setBooks(bookList);
+
+      if (!classId && clsList.length > 0) {
+        setClassId(clsList[0].id);
+        if (clsList[0].subjects?.length > 0) {
+          setSubjectId(clsList[0].subjects[0].id);
+        }
+      }
+
+      // Fetch AI processing statuses for uploaded books
+      const statusEntries = await Promise.all(
+        bookList.map(async (b) => {
+          try {
+            const st = await apiFetch(
+              `/textbook-quiz/admin/books/${encodeURIComponent(b.id)}/status`,
+            );
+            return [b.id, st.book];
+          } catch {
+            return [b.id, null];
+          }
+        }),
+      );
+      const statusMap = {};
+      for (const [id, st] of statusEntries) {
+        if (st) statusMap[id] = st;
+      }
+      setBookStatuses(statusMap);
     } catch (err) {
-      setNotice({
-        type: 'error',
-        text: err.message || 'Failed to load books data.',
-      });
+      setError(err.message || 'Failed to load books.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
-    loadBooks();
-  }, [loadBooks]);
+    loadData();
+  }, []);
 
-  const classOptions = useMemo(() => {
-    const raw = Array.isArray(booksMeta?.classes) ? booksMeta.classes : [];
-    return ALLOWED_CLASSES.map((clsName) => {
-      const found = raw.find((c) => normalizeClassName(c.name) === clsName);
-      return found
-        ? { ...found, name: clsName }
-        : { id: '', name: clsName, subjects: [] };
-    });
-  }, [booksMeta]);
+  const currentSubjects = useMemo(() => {
+    const cls = classes.find((c) => c.id === classId);
+    return cls?.subjects || [];
+  }, [classes, classId]);
 
-  const activeClassObj = useMemo(
-    () =>
-      classOptions.find((c) => c.name === selectedClass) || classOptions[0],
-    [classOptions, selectedClass]
-  );
+  const handleClassChange = (newClsId) => {
+    setClassId(newClsId);
+    const cls = classes.find((c) => c.id === newClsId);
+    setSubjectId(cls?.subjects?.[0]?.id || '');
+  };
 
-  const subjectRows = useMemo(() => {
-    if (!activeClassObj) return [];
-    const clsSubjects = Array.isArray(activeClassObj.subjects)
-      ? activeClassObj.subjects
-      : [];
+  const resetForm = () => {
+    setEditingId(null);
+    setTitle('');
+    setAuthor('');
+    setEdition('');
+    setDescription('');
+    setPdfUrl('');
+    setPdfFile(null);
+    setUploadPct(0);
+  };
 
-    return clsSubjects.map((sub) => {
-      const uploadedBook = books.find(
-        (b) =>
-          (b.subjectId && b.subjectId === sub.id) ||
-          (normalizeClassName(b.className) === activeClassObj.name &&
-            String(b.subjectName || '').toLowerCase() ===
-              String(sub.name || '').toLowerCase())
-      );
+  const handleSaveBook = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
 
-      const hasBook = Boolean(
-        uploadedBook?.pdfUrl || sub.bookPdfUrl || uploadedBook
-      );
+    if (!classId || !subjectId || !title.trim()) {
+      setError('Please select Class, Subject, and enter Book Title.');
+      return;
+    }
 
-      return {
-        subjectId: sub.id,
-        subjectName: sub.name,
-        hasBook,
-        book: uploadedBook || null,
-        pdfUrl: uploadedBook?.pdfUrl || sub.bookPdfUrl || '',
-      };
-    });
-  }, [activeClassObj, books]);
-
-  const uploadedCount = useMemo(
-    () => subjectRows.filter((r) => r.hasBook).length,
-    [subjectRows]
-  );
-
-  const handleUpload = async (row, file) => {
-    if (!file || !activeClassObj?.id) return;
-    setUploadingSubjectId(row.subjectId);
-    setUploadProgress(1);
-    setNotice({ type: '', text: '' });
-
+    setSaving(true);
     try {
-      const uploaded = await uploadFileDirectToCloudinary(file, {
-        folder: 'paperpilot/books',
-        resourceType: 'raw',
-        onProgress: (pct) => setUploadProgress(pct),
-      });
+      let finalPdfUrl = pdfUrl.trim();
+      let publicId = '';
+      let originalFileName = '';
+      let fileSizeBytes = 0;
 
-      const payload = {
-        title: `${activeClassObj.name} ${row.subjectName} Textbook`,
-        classId: activeClassObj.id,
-        subjectId: row.subjectId,
-        pdfUrl: uploaded.url,
-        cloudinaryPublicId: uploaded.publicId || '',
-        originalFileName: uploaded.originalFilename || file.name,
-        fileSizeBytes: uploaded.bytes || file.size,
-        isPublished: true,
-      };
+      if (pdfFile) {
+        const uploaded = await uploadFileDirectToCloudinary(pdfFile, {
+          folder: 'paperpilot/books',
+          resourceType: 'raw',
+          onProgress: (p) => setUploadPct(p),
+        });
+        finalPdfUrl = uploaded.url;
+        publicId = uploaded.publicId || '';
+        originalFileName = uploaded.originalFilename || pdfFile.name;
+        fileSizeBytes = uploaded.bytes || pdfFile.size;
+      }
 
-      if (row.book?.id) {
-        await apiFetch(`/books/admin/${row.book.id}`, {
+      if (!finalPdfUrl) {
+        throw new Error('Please upload a textbook PDF file or paste a valid PDF URL.');
+      }
+
+      if (editingId) {
+        await apiFetch(`/books/admin/${editingId}`, {
           method: 'PUT',
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            title: title.trim(),
+            author: author.trim(),
+            edition: edition.trim(),
+            description: description.trim(),
+            classId,
+            subjectId,
+            pdfUrl: finalPdfUrl,
+            ...(publicId ? { cloudinaryPublicId: publicId } : {}),
+            ...(originalFileName ? { originalFileName } : {}),
+          }),
         });
-        setNotice({
-          type: 'success',
-          text: `${activeClassObj.name} ${row.subjectName} book updated!`,
-        });
+        setSuccessMsg('Book updated successfully!');
       } else {
         await apiFetch('/books/admin', {
           method: 'POST',
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            title: title.trim(),
+            author: author.trim(),
+            edition: edition.trim(),
+            description: description.trim(),
+            classId,
+            subjectId,
+            pdfUrl: finalPdfUrl,
+            cloudinaryPublicId: publicId,
+            originalFileName,
+            fileSizeBytes,
+            isPublished: true,
+          }),
         });
-        setNotice({
-          type: 'success',
-          text: `${activeClassObj.name} ${row.subjectName} book uploaded!`,
-        });
+        setSuccessMsg(
+          'Book uploaded! Now click "Process with AI" on the book card to extract all pages, chapters, topics & embeddings.',
+        );
       }
 
-      await loadBooks();
+      resetForm();
+      await loadData();
     } catch (err) {
-      setNotice({
-        type: 'error',
-        text: err.message || `Failed to upload ${row.subjectName} book.`,
-      });
+      setError(err.message || 'Failed to save textbook.');
     } finally {
-      setUploadingSubjectId('');
-      setUploadProgress(0);
+      setSaving(false);
     }
   };
 
-  const handleRemove = async (bookId, subjectName) => {
+  const handleEditClick = (b) => {
+    setEditingId(b.id);
+    setClassId(b.classId);
+    setSubjectId(b.subjectId);
+    setTitle(b.title);
+    setAuthor(b.author || '');
+    setEdition(b.edition || '');
+    setDescription(b.description || '');
+    setPdfUrl(b.pdfUrl || '');
+    setPdfFile(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDeleteBook = async (bookId) => {
+    setError('');
     try {
       await apiFetch(`/books/admin/${bookId}`, { method: 'DELETE' });
-      setConfirmDeleteBookId('');
-      setNotice({ type: 'success', text: `${subjectName} book removed.` });
-      await loadBooks();
+      setSuccessMsg('Book deleted successfully.');
+      await loadData();
     } catch (err) {
-      setNotice({ type: 'error', text: err.message || 'Delete failed.' });
+      setError(err.message || 'Failed to delete book.');
+    }
+  };
+
+  // Complete Step-by-Step AI Textbook Processing (Zero Serverless Timeouts!)
+  const handleProcessBookWithAi = async (book) => {
+    setError('');
+    setSuccessMsg('');
+    setProcessingBookId(book.id);
+    setLiveProcessPct(10);
+    setLiveProcessText('Step 1: Extracting every PDF page & detecting exact chapters...');
+
+    try {
+      const structRes = await apiFetch(
+        `/textbook-quiz/admin/books/${encodeURIComponent(book.id)}/process-structure`,
+        { method: 'POST' },
+      );
+
+      const detectedChapters = structRes.chapters || [];
+      setLiveProcessPct(40);
+      setLiveProcessText(
+        `Detected ${detectedChapters.length} chapters across ${structRes.totalPages} pages. Extracting topics & generating embeddings...`,
+      );
+
+      for (let i = 0; i < detectedChapters.length; i++) {
+        const ch = detectedChapters[i];
+        const pct = Math.min(
+          95,
+          40 + Math.round(((i + 1) / Math.max(1, detectedChapters.length)) * 55),
+        );
+        setLiveProcessText(
+          `Extracting topics & embeddings for Chapter ${ch.number}/${detectedChapters.length}: ${ch.title}...`,
+        );
+        setLiveProcessPct(pct);
+
+        await apiFetch(
+          `/textbook-quiz/admin/books/${encodeURIComponent(book.id)}/process-chapter/${encodeURIComponent(ch.id)}`,
+          { method: 'POST' },
+        );
+      }
+
+      setLiveProcessPct(100);
+      setLiveProcessText('Completed! Textbook is now ready for Classic AI Quiz Generator.');
+      setSuccessMsg(
+        `"${book.title}" processed completely (${structRes.totalPages} pages, ${detectedChapters.length} chapters with topics & embeddings)!`,
+      );
+      await loadData();
+    } catch (err) {
+      setError(
+        err.message ||
+          'AI textbook processing encountered an error. You can retry anytime.',
+      );
+      await loadData();
+    } finally {
+      setProcessingBookId(null);
+    }
+  };
+
+  // Open Chapters & Manual Page-Range Editor Modal
+  const openChaptersModal = async (book) => {
+    setChaptersModalBook(book);
+    setModalLoading(true);
+    try {
+      const res = await apiFetch(
+        `/textbook-quiz/admin/books/${encodeURIComponent(book.id)}/status`,
+      );
+      setModalChapters(res.chapters || []);
+    } catch (err) {
+      setError(err.message || 'Failed to load chapter page ranges.');
+    } finally {
+      setModalLoading(false);
+    }
+  };
+
+  const updateLocalChapterField = (chapterId, field, value) => {
+    setModalChapters((prev) =>
+      prev.map((ch) => (ch.id === chapterId ? { ...ch, [field]: value } : ch)),
+    );
+  };
+
+  const handleSaveChapterPages = async (ch) => {
+    setSavingChapterId(ch.id);
+    try {
+      await apiFetch(`/textbook-quiz/admin/chapters/${ch.id}/pages`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: ch.title,
+          startPdfPage: Number(ch.startPdfPage),
+          endPdfPage: Number(ch.endPdfPage),
+          printedStartPage: Number(ch.printedStartPage),
+          printedEndPage: Number(ch.printedEndPage),
+        }),
+      });
+      setSuccessMsg(`Updated page range for Chapter ${ch.number}: ${ch.title}`);
+    } catch (err) {
+      setError(err.message || 'Failed to update chapter page range.');
+    } finally {
+      setSavingChapterId(null);
+    }
+  };
+
+  const handleReExtractSingleChapter = async (ch) => {
+    if (!chaptersModalBook) return;
+    setReExtractingChapterId(ch.id);
+    try {
+      await apiFetch(
+        `/textbook-quiz/admin/books/${encodeURIComponent(chaptersModalBook.id)}/process-chapter/${encodeURIComponent(ch.id)}`,
+        { method: 'POST' },
+      );
+      await openChaptersModal(chaptersModalBook);
+      await loadData();
+      setSuccessMsg(`Re-extracted topics & embeddings for Chapter ${ch.number}!`);
+    } catch (err) {
+      setError(err.message || 'Failed to re-extract chapter topics.');
+    } finally {
+      setReExtractingChapterId(null);
     }
   };
 
   return (
-    <div className="space-y-5 max-w-4xl">
-      {notice.text && (
-        <div
-          className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 ${
-            notice.type === 'error'
-              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-          }`}
-        >
-          <span className="inline-flex items-center gap-2">
-            {notice.type === 'error' ? (
-              <AlertCircle className="w-4 h-4 shrink-0" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            )}
-            {notice.text}
-          </span>
-          <button
-            type="button"
-            onClick={() => setNotice({ type: '', text: '' })}
-            className="opacity-70 hover:opacity-100"
-          >
-            <X className="w-4 h-4" />
-          </button>
+    <div className="space-y-6">
+      {error && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          {error}
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-700 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          {successMsg}
         </div>
       )}
 
-      {/* Class Selector (Only Class 9, Class 10, Class 11, Class 12) */}
-      <Card className="p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-bold text-base text-slate-900">Select Class</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Choose a class to view subject book upload status or upload a PDF book.
-            </p>
+      {/* Upload / Edit Book Form */}
+      <Card className="p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <BookOpen className="w-5 h-5 text-indigo-600" />
+            {editingId ? 'Edit Uploaded Textbook' : 'Upload New Textbook PDF'}
+          </h2>
+          {editingId && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+            >
+              Cancel Edit
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveBook} className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Class
+              </label>
+              <select
+                value={classId}
+                onChange={(e) => handleClassChange(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                required
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Subject
+              </label>
+              <select
+                value={subjectId}
+                onChange={(e) => setSubjectId(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                required
+              >
+                {currentSubjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Textbook Title
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Physics 9 (PCTB / FBISE)"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+                required
+              />
+            </div>
           </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Upload PDF File (Supports Large Books via Vercel Blob)
+              </label>
+              <input
+                type="file"
+                accept="application/pdf"
+                onChange={(e) => setPdfFile(e.target.files?.[0] || null)}
+                className="w-full text-xs file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold"
+              />
+              {uploadPct > 0 && saving && (
+                <div className="mt-2">
+                  <ProgressBar value={uploadPct} />
+                  <p className="text-[11px] text-indigo-600 mt-0.5">
+                    Uploading PDF... {uploadPct}%
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Or Existing PDF URL
+              </label>
+              <input
+                type="url"
+                value={pdfUrl}
+                onChange={(e) => setPdfUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50"
+          >
+            {saving ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Saving Textbook...
+              </>
+            ) : (
+              <>
+                <Upload className="w-4 h-4" />
+                {editingId ? 'Update Textbook' : 'Save & Publish Textbook'}
+              </>
+            )}
+          </button>
+        </form>
+      </Card>
+
+      {/* Live AI Processing Progress Banner */}
+      {processingBookId && (
+        <Card className="p-5 border-indigo-300 bg-indigo-50/70 space-y-2.5">
+          <div className="flex items-center justify-between text-xs font-bold text-indigo-900">
+            <span className="flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+              {liveProcessText}
+            </span>
+            <span>{liveProcessPct}%</span>
+          </div>
+          <ProgressBar value={liveProcessPct} />
+          <p className="text-[11px] text-indigo-700">
+            Please keep this tab open while AI processes every page, chapter boundary, topic, formula, numerical, exercise, and vector embedding.
+          </p>
+        </Card>
+      )}
+
+      {/* Uploaded Books List with AI Processing Controls */}
+      <Card className="p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-bold text-slate-900">
+            Uploaded Textbooks ({books.length})
+          </h3>
           <button
             type="button"
-            onClick={loadBooks}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+            onClick={loadData}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className="w-3.5 h-3.5" />
             Refresh
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {ALLOWED_CLASSES.map((clsName) => {
-            const active = selectedClass === clsName;
-            return (
-              <button
-                key={clsName}
-                type="button"
-                onClick={() => {
-                  setSelectedClass(clsName);
-                  setConfirmDeleteBookId('');
-                }}
-                className={`py-3 px-4 rounded-xl text-sm font-bold border transition-all ${
-                  active
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                {clsName}
-              </button>
-            );
-          })}
-        </div>
-      </Card>
-
-      {/* Subjects & Status List */}
-      <Card className="p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-          <div>
-            <h3 className="font-bold text-base text-slate-900">
-              {selectedClass} — Subjects
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {uploadedCount} of {subjectRows.length} books uploaded
-            </p>
-          </div>
-
-          <div className="flex items-center gap-4 text-[11px] font-semibold">
-            <span className="inline-flex items-center gap-1.5 text-emerald-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-              Book Uploaded
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-slate-500">
-              <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
-              Not Uploaded
-            </span>
-          </div>
-        </div>
-
         {loading ? (
           <div className="py-10 text-center text-xs text-slate-500">
-            Loading subjects...
+            Loading uploaded books...
           </div>
-        ) : subjectRows.length === 0 ? (
+        ) : books.length === 0 ? (
           <div className="py-10 text-center text-xs text-slate-500">
-            No subjects found for {selectedClass}.
+            No textbooks uploaded yet.
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
-            {subjectRows.map((row) => {
-              const isUploading = uploadingSubjectId === row.subjectId;
+          <div className="space-y-3">
+            {books.map((b) => {
+              const st = bookStatuses[b.id];
+              const procStatus = st?.processingStatus || 'UPLOADED';
+              const badgeInfo =
+                STATUS_BADGES[procStatus] || STATUS_BADGES.UPLOADED;
+              const isThisProcessing = processingBookId === b.id;
+
               return (
                 <div
-                  key={row.subjectId}
-                  className="py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                  key={b.id}
+                  className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                 >
-                  {/* Left: Subject Name */}
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        row.hasBook
-                          ? 'bg-emerald-50 text-emerald-600'
-                          : 'bg-slate-100 text-slate-400'
-                      }`}
-                    >
-                      <BookOpen className="w-4 h-4" />
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="primary">{b.className}</Badge>
+                      <Badge variant="neutral">{b.subjectName}</Badge>
+                      <Badge variant={badgeInfo.variant}>{badgeInfo.label}</Badge>
                     </div>
-                    <div className="min-w-0">
-                      <p className="font-bold text-sm text-slate-900 truncate">
-                        {row.subjectName}
+                    <h4 className="text-sm font-bold text-slate-900 truncate">
+                      {b.title}
+                    </h4>
+                    <p className="text-xs text-slate-500">
+                      {st?.totalPages || b.totalPages || 0} Pages •{' '}
+                      {st?.totalChapters || b.totalChapters || 0} Chapters
+                      {st?.embeddingsReady ? ' • Embeddings Ready' : ''}
+                    </p>
+                    {st?.processingMessage && procStatus !== 'COMPLETED' && (
+                      <p className="text-[11px] text-amber-700">
+                        {st.processingMessage}
                       </p>
-                      {isUploading && (
-                        <p className="text-[11px] font-semibold text-indigo-600 mt-0.5">
-                          Uploading PDF... {uploadProgress}%
-                        </p>
-                      )}
-                    </div>
+                    )}
+                    {st?.extractionError && procStatus === 'FAILED' && (
+                      <p className="text-[11px] text-rose-600 font-medium">
+                        Error: {st.extractionError}
+                      </p>
+                    )}
                   </div>
 
-                  {/* Right: Green / Grey Status Indicator + Upload/Replace */}
-                  <div className="flex flex-wrap items-center gap-2.5 sm:justify-end">
-                    {row.hasBook ? (
-                      <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                        Book Uploaded
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-xs font-semibold">
-                        <span className="w-2 h-2 rounded-full bg-slate-400" />
-                        Not Uploaded
-                      </span>
-                    )}
-
-                    {row.pdfUrl && (
-                      <a
-                        href={row.pdfUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-indigo-600"
-                      >
-                        PDF
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-
-                    <label
-                      className={`cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                        isUploading
-                          ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                          : row.hasBook
-                          ? 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                          : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={Boolean(processingBookId)}
+                      onClick={() => handleProcessBookWithAi(b)}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-50 ${
+                        procStatus === 'FAILED'
+                          ? 'bg-rose-600 hover:bg-rose-700'
+                          : procStatus === 'COMPLETED'
+                          ? 'bg-slate-700 hover:bg-slate-800'
+                          : 'bg-indigo-600 hover:bg-indigo-700'
                       }`}
                     >
-                      <Upload className="w-3.5 h-3.5" />
-                      {isUploading
-                        ? `${uploadProgress}%`
-                        : row.hasBook
-                        ? 'Replace PDF'
-                        : 'Upload Book'}
-                      <input
-                        type="file"
-                        accept=".pdf,application/pdf"
-                        className="hidden"
-                        disabled={Boolean(uploadingSubjectId)}
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleUpload(row, f);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-
-                    {row.book?.id &&
-                      (confirmDeleteBookId === row.book.id ? (
-                        <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleRemove(row.book.id, row.subjectName)
-                            }
-                            className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold"
-                          >
-                            Remove
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteBookId('')}
-                            className="px-1.5 py-0.5 text-slate-600 text-[10px] font-semibold"
-                          >
-                            Cancel
-                          </button>
-                        </div>
+                      {isThisProcessing ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteBookId(row.book.id)}
-                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
-                          title="Remove uploaded book"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      ))}
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      {procStatus === 'FAILED'
+                        ? 'Retry Processing'
+                        : procStatus === 'COMPLETED'
+                        ? 'Reprocess AI'
+                        : 'Process with AI'}
+                    </button>
+
+                    {(st?.totalChapters > 0 || b.totalChapters > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => openChaptersModal(b)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-white hover:bg-indigo-50 text-xs font-semibold text-indigo-700"
+                      >
+                        <Sliders className="w-3.5 h-3.5" />
+                        Chapters & Pages
+                      </button>
+                    )}
+
+                    <a
+                      href={b.pdfUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600"
+                      title="Open Original PDF"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => handleEditClick(b)}
+                      className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600"
+                      title="Edit Book"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteBook(b.id)}
+                      className="p-2 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-600"
+                      title="Delete Book"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
               );
@@ -404,6 +645,149 @@ export default function AdminSimpleBooksManager() {
           </div>
         )}
       </Card>
+
+      {/* Manual Chapter Page-Range Verification & Correction Modal */}
+      <Modal
+        open={Boolean(chaptersModalBook)}
+        onClose={() => setChaptersModalBook(null)}
+        title={
+          chaptersModalBook
+            ? `Chapters & PDF Page Ranges — ${chaptersModalBook.title}`
+            : 'Chapters & Page Ranges'
+        }
+      >
+        {modalLoading ? (
+          <div className="py-10 text-center text-xs text-slate-500">
+            Loading detected chapters...
+          </div>
+        ) : (
+          <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
+            <p className="text-xs text-slate-500">
+              Verify auto-detected PDF page ranges below. If any chapter starts or ends on a different PDF page, edit the numbers, click Save, and then Re-extract Topics.
+            </p>
+            {modalChapters.map((ch) => (
+              <div
+                key={ch.id}
+                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-indigo-700">
+                    Chapter {ch.number} ({ch.topicsCount} extracted topics)
+                  </span>
+                  {ch.pageRangeVerified && (
+                    <Badge variant="success">Verified</Badge>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  value={ch.title}
+                  onChange={(e) =>
+                    updateLocalChapterField(ch.id, 'title', e.target.value)
+                  }
+                  className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                />
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500">
+                      PDF Start Page
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={ch.startPdfPage}
+                      onChange={(e) =>
+                        updateLocalChapterField(
+                          ch.id,
+                          'startPdfPage',
+                          e.target.value,
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500">
+                      PDF End Page
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={ch.endPdfPage}
+                      onChange={(e) =>
+                        updateLocalChapterField(
+                          ch.id,
+                          'endPdfPage',
+                          e.target.value,
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500">
+                      Book Start Page
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={ch.printedStartPage}
+                      onChange={(e) =>
+                        updateLocalChapterField(
+                          ch.id,
+                          'printedStartPage',
+                          e.target.value,
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500">
+                      Book End Page
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={ch.printedEndPage}
+                      onChange={(e) =>
+                        updateLocalChapterField(
+                          ch.id,
+                          'printedEndPage',
+                          e.target.value,
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={savingChapterId === ch.id}
+                    onClick={() => handleSaveChapterPages(ch)}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold disabled:opacity-50"
+                  >
+                    {savingChapterId === ch.id ? 'Saving...' : 'Save Page Range'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reExtractingChapterId === ch.id}
+                    onClick={() => handleReExtractSingleChapter(ch)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 disabled:opacity-50"
+                  >
+                    {reExtractingChapterId === ch.id
+                      ? 'Re-extracting...'
+                      : 'Re-extract Topics'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
