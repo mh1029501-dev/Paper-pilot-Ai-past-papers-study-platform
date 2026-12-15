@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   BookOpen,
   ChevronLeft,
@@ -9,60 +9,163 @@ import {
   ZoomOut,
   Maximize2,
   Minimize2,
-  Loader2,
-  AlertCircle,
-  FileText,
   Layers,
+  FileText,
+  Loader2,
+  RotateCcw,
+  AlertCircle,
 } from 'lucide-react';
-import { API_BASE, getStoredToken } from '@/lib/apiclient';
 
-function PdfPageCanvas({ pdfDoc, pageNumber, scale, chapterPageIndex, totalChapterPages }) {
+// Module-level caches so switching chapters of the SAME book is instant (0ms reload!)
+let pdfjsLibPromise = null;
+const pdfDocCache = new Map(); // bookId -> PDFDocumentProxy
+const MAX_CACHED_BOOKS = 3;
+
+async function getPdfJsLib() {
+  if (!pdfjsLibPromise) {
+    pdfjsLibPromise = import('pdfjs-dist').then((lib) => {
+      if (typeof window !== 'undefined' && lib.GlobalWorkerOptions) {
+        lib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${lib.version}/build/pdf.worker.min.mjs`;
+      }
+      return lib;
+    });
+  }
+  return pdfjsLibPromise;
+}
+
+function getAuthToken() {
+  if (typeof window === 'undefined') return '';
+  return (
+    localStorage.getItem('paperpilot_token') ||
+    localStorage.getItem('token') ||
+    ''
+  );
+}
+
+function cachePdfDoc(bookId, doc) {
+  if (pdfDocCache.has(bookId)) {
+    pdfDocCache.delete(bookId);
+  }
+  pdfDocCache.set(bookId, doc);
+
+  // Evict oldest book if cache grows beyond limit
+  if (pdfDocCache.size > MAX_CACHED_BOOKS) {
+    const oldestKey = pdfDocCache.keys().next().value;
+    if (oldestKey && oldestKey !== bookId) {
+      const oldDoc = pdfDocCache.get(oldestKey);
+      pdfDocCache.delete(oldestKey);
+      try {
+        oldDoc?.destroy?.();
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
+}
+
+// Lazy-rendered page component for smooth "All Pages" scroll mode
+function LazyPdfPageCanvas({
+  pdfDoc,
+  pageNumber,
+  chapterRelativeNumber,
+  printedPageNumber,
+  scale,
+  eager = false,
+  registerRef,
+}) {
+  const wrapperRef = useRef(null);
   const canvasRef = useRef(null);
   const renderTaskRef = useRef(null);
-  const [rendering, setRendering] = useState(true);
+  const [shouldRender, setShouldRender] = useState(eager);
+  const [rendered, setRendered] = useState(false);
 
   useEffect(() => {
+    if (registerRef) {
+      registerRef(pageNumber, wrapperRef.current);
+    }
+    return () => {
+      if (registerRef) registerRef(pageNumber, null);
+    };
+  }, [pageNumber, registerRef]);
+
+  useEffect(() => {
+    if (eager) {
+      setShouldRender(true);
+      return;
+    }
+    const el = wrapperRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setShouldRender(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setShouldRender(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '450px 0px' },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [eager]);
+
+  useEffect(() => {
+    if (!pdfDoc || !shouldRender) return;
     let cancelled = false;
 
-    async function renderPage() {
-      if (!pdfDoc || !canvasRef.current) return;
-      setRendering(true);
-
+    const renderPage = async () => {
       try {
         if (renderTaskRef.current) {
           try {
             renderTaskRef.current.cancel();
           } catch {
-            // ignore cancel error
+            // ignore
           }
+          renderTaskRef.current = null;
         }
 
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
 
-        const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-        const viewport = page.getViewport({ scale });
         const canvas = canvasRef.current;
         if (!canvas) return;
-        const ctx = canvas.getContext('2d');
 
-        canvas.width = Math.floor(viewport.width * dpr);
-        canvas.height = Math.floor(viewport.height * dpr);
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) return;
+
+        // Cap DPR at 1.5 for crisp text + fast rendering
+        const outputScale = Math.min(window.devicePixelRatio || 1, 1.5);
+        const viewport = page.getViewport({ scale });
+
+        canvas.width = Math.floor(viewport.width * outputScale);
+        canvas.height = Math.floor(viewport.height * outputScale);
         canvas.style.width = `${Math.floor(viewport.width)}px`;
         canvas.style.height = `${Math.floor(viewport.height)}px`;
 
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const transform =
+          outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
 
-        const task = page.render({ canvasContext: ctx, viewport });
+        const task = page.render({
+          canvasContext: ctx,
+          transform,
+          viewport,
+        });
         renderTaskRef.current = task;
+
         await task.promise;
-        if (!cancelled) setRendering(false);
+        if (!cancelled) {
+          setRendered(true);
+        }
       } catch (err) {
-        if (err?.name !== 'RenderingCancelledException' && !cancelled) {
-          setRendering(false);
+        if (err?.name !== 'RenderingCancelledException') {
+          // ignore transient cancel errors
         }
       }
-    }
+    };
 
     renderPage();
 
@@ -74,29 +177,36 @@ function PdfPageCanvas({ pdfDoc, pageNumber, scale, chapterPageIndex, totalChapt
         } catch {
           // ignore
         }
+        renderTaskRef.current = null;
       }
     };
-  }, [pdfDoc, pageNumber, scale]);
+  }, [pdfDoc, pageNumber, scale, shouldRender]);
 
   return (
-    <div className="flex flex-col items-center">
-      <div className="relative bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden max-w-full">
-        {rendering && (
-          <div className="absolute inset-0 bg-white/80 backdrop-blur-[1px] flex items-center justify-center z-10 min-h-[260px]">
-            <div className="flex items-center gap-2 text-xs font-medium text-indigo-600">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              Rendering original page...
-            </div>
+    <div
+      ref={wrapperRef}
+      className="flex flex-col items-center w-full"
+    >
+      <div className="mb-1.5 flex items-center gap-2 text-[11px] font-medium text-slate-500">
+        <span>Chapter Page {chapterRelativeNumber}</span>
+        <span>•</span>
+        <span>PDF p.{pageNumber}</span>
+        {printedPageNumber ? (
+          <>
+            <span>•</span>
+            <span>Book p.{printedPageNumber}</span>
+          </>
+        ) : null}
+      </div>
+
+      <div className="relative bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden min-h-[380px] flex items-center justify-center">
+        {!rendered && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-50/90 text-slate-400 gap-2 z-10">
+            <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
+            <span className="text-xs">Rendering page {pageNumber}...</span>
           </div>
         )}
         <canvas ref={canvasRef} className="block max-w-full h-auto" />
-      </div>
-      <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 text-[11px] font-medium text-slate-600">
-        <span>
-          Chapter Page {chapterPageIndex} of {totalChapterPages}
-        </span>
-        <span className="text-slate-300">•</span>
-        <span>Original PDF Page {pageNumber}</span>
       </div>
     </div>
   );
@@ -104,146 +214,240 @@ function PdfPageCanvas({ pdfDoc, pageNumber, scale, chapterPageIndex, totalChapt
 
 export default function ChapterPdfViewer({
   bookId,
-  bookTitle,
-  chapterNumber,
-  chapterTitle,
-  startPdfPage,
-  endPdfPage,
-  printedStartPage,
-  printedEndPage,
-  jumpToPage,
+  bookTitle = 'Textbook',
+  chapterNumber = 1,
+  chapterTitle = '',
+  startPdfPage = 1,
+  endPdfPage = 1,
+  printedStartPage = null,
+  printedEndPage = null,
+  jumpToPage = null,
+  onPageChange = null,
 }) {
   const containerRef = useRef(null);
-  const [pdfDoc, setPdfDoc] = useState(null);
-  const [loadingPdf, setLoadingPdf] = useState(false);
-  const [pdfError, setPdfError] = useState('');
+  const singleCanvasRef = useRef(null);
+  const singleRenderTaskRef = useRef(null);
+  const pageNodeMapRef = useRef(new Map());
 
-  const safeStart = Math.max(1, Number(startPdfPage) || 1);
-  const safeEnd = Math.max(safeStart, Number(endPdfPage) || safeStart);
-  const chapterPages = [];
-  for (let p = safeStart; p <= safeEnd; p++) {
-    chapterPages.push(p);
-  }
+  const [pdfDoc, setPdfDoc] = useState(() =>
+    bookId && pdfDocCache.has(bookId) ? pdfDocCache.get(bookId) : null,
+  );
+  const [totalBookPages, setTotalBookPages] = useState(() =>
+    bookId && pdfDocCache.has(bookId)
+      ? pdfDocCache.get(bookId)?.numPages || 0
+      : 0,
+  );
+  const [loadingDoc, setLoadingDoc] = useState(
+    () => Boolean(bookId) && !pdfDocCache.has(bookId),
+  );
+  const [renderingPage, setRenderingPage] = useState(false);
+  const [error, setError] = useState('');
 
-  const [currentPdfPage, setCurrentPdfPage] = useState(safeStart);
+  const [viewMode, setViewMode] = useState('single'); // 'single' | 'all'
   const [scale, setScale] = useState(1.15);
-  const [viewMode, setViewMode] = useState('single'); // 'single' | 'scroll'
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Reset current page when chapter changes
+  // Strict chapter page boundaries
+  const safeStart = Math.max(1, Number(startPdfPage) || 1);
+  const safeEnd = useMemo(() => {
+    const rawEnd = Math.max(safeStart, Number(endPdfPage) || safeStart);
+    if (totalBookPages > 0) {
+      return Math.min(rawEnd, totalBookPages);
+    }
+    return rawEnd;
+  }, [safeStart, endPdfPage, totalBookPages]);
+
+  const chapterPages = useMemo(() => {
+    const pages = [];
+    for (let p = safeStart; p <= safeEnd; p++) {
+      pages.push(p);
+    }
+    return pages;
+  }, [safeStart, safeEnd]);
+
+  const [currentPdfPage, setCurrentPdfPage] = useState(safeStart);
+
+  // Reset active page smoothly when switching chapters (NO PDF re-download!)
   useEffect(() => {
     setCurrentPdfPage(safeStart);
   }, [bookId, safeStart, safeEnd]);
 
-  // Respond to external jumpToPage requests (e.g. clicking "Read Page" on a topic or quiz review)
+  // Notify parent when active page changes
   useEffect(() => {
-    if (!jumpToPage || !jumpToPage.page) return;
-    const target = Math.max(safeStart, Math.min(safeEnd, Number(jumpToPage.page)));
-    setCurrentPdfPage(target);
-    if (viewMode === 'scroll') {
-      const el = document.getElementById(`chapter-pdf-page-${target}`);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } else if (containerRef.current) {
-      containerRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (typeof onPageChange === 'function') {
+      onPageChange(currentPdfPage);
     }
-  }, [jumpToPage, safeStart, safeEnd, viewMode]);
+  }, [currentPdfPage, onPageChange]);
 
-  // Load original PDF strictly via authenticated proxy
+  // Load PDF document ONCE per bookId using HTTP Range streaming + module cache
   useEffect(() => {
-    if (!bookId) return;
-    let active = true;
-    let loadedDoc = null;
-
-    async function loadPdfDocument() {
-      setLoadingPdf(true);
-      setPdfError('');
+    if (!bookId) {
       setPdfDoc(null);
+      setLoadingDoc(false);
+      return;
+    }
 
+    const cached = pdfDocCache.get(bookId);
+    if (cached) {
+      setPdfDoc(cached);
+      setTotalBookPages(cached.numPages || 0);
+      setLoadingDoc(false);
+      setError('');
+      return;
+    }
+
+    let cancelled = false;
+    let loadingTask = null;
+
+    const loadBookPdf = async () => {
+      setLoadingDoc(true);
+      setError('');
       try {
-        const token = getStoredToken();
-        const headers = token ? { Authorization: `Bearer ${token}` } : {};
+        const pdfjsLib = await getPdfJsLib();
+        if (cancelled) return;
 
-        let res = await fetch(
-          `/api/pdf-proxy?bookId=${encodeURIComponent(bookId)}`,
-          { headers },
-        );
+        const token = getAuthToken();
+        const url = `/api/pdf-proxy?bookId=${encodeURIComponent(bookId)}`;
 
-        if (!res.ok) {
-          // Fallback to direct backend authenticated PDF stream
-          res = await fetch(
-            `${API_BASE}/textbook-quiz/books/${encodeURIComponent(bookId)}/pdf`,
-            { headers },
-          );
-        }
-
-        if (!res.ok) {
-          throw new Error(
-            'Could not load original textbook PDF. Please check your login session or contact Admin.',
-          );
-        }
-
-        const arrayBuffer = await res.arrayBuffer();
-        if (!active) return;
-
-        const pdfjsLib = await import('pdfjs-dist');
-        pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
-
-        const loadingTask = pdfjsLib.getDocument({
-          data: new Uint8Array(arrayBuffer),
+        loadingTask = pdfjsLib.getDocument({
+          url,
+          httpHeaders: token ? { Authorization: `Bearer ${token}` } : {},
+          rangeChunkSize: 524288, // 512 KB chunks for fast byte-range streaming
+          disableRange: false,
+          disableStream: false,
+          disableAutoFetch: true, // CRITICAL: fetch ONLY requested chapter pages!
         });
-        loadedDoc = await loadingTask.promise;
 
-        if (!active) {
-          loadedDoc.destroy();
+        const doc = await loadingTask.promise;
+        if (cancelled) {
+          // Even if user switched quickly, caching keeps it ready if they return
+          cachePdfDoc(bookId, doc);
           return;
         }
 
-        setPdfDoc(loadedDoc);
+        cachePdfDoc(bookId, doc);
+        setPdfDoc(doc);
+        setTotalBookPages(doc.numPages || 0);
+        setLoadingDoc(false);
       } catch (err) {
-        if (active) {
-          setPdfError(err?.message || 'Failed to load original textbook PDF.');
-        }
-      } finally {
-        if (active) setLoadingPdf(false);
+        if (cancelled) return;
+        setError(
+          err?.message ||
+            'Unable to load original textbook PDF. Please refresh and try again.',
+        );
+        setLoadingDoc(false);
       }
-    }
+    };
 
-    loadPdfDocument();
+    loadBookPdf();
 
     return () => {
-      active = false;
-      if (loadedDoc) {
-        try {
-          loadedDoc.destroy();
-        } catch {
-          // ignore
-        }
-      }
+      cancelled = true;
+      // Do NOT destroy cached doc on unmount/chapter switch so switching chapters stays instant
     };
   }, [bookId]);
 
-  // Adjust default zoom slightly for mobile screens
+  // Handle jump-to-page requests from Topic cards or Quiz Review ("Read PDF p.X")
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 640) {
-      setScale(0.75);
-    }
-  }, []);
+    if (!jumpToPage) return;
+    const rawPage =
+      typeof jumpToPage === 'object' && jumpToPage !== null
+        ? Number(jumpToPage.page)
+        : Number(jumpToPage);
 
-  const toggleFullscreen = useCallback(async () => {
-    if (!containerRef.current) return;
-    try {
-      if (!document.fullscreenElement) {
-        await containerRef.current.requestFullscreen();
-        setIsFullscreen(true);
-      } else {
-        await document.exitFullscreen();
-        setIsFullscreen(false);
+    if (!Number.isFinite(rawPage) || rawPage < 1) return;
+
+    const clamped = Math.min(Math.max(rawPage, safeStart), safeEnd);
+    setCurrentPdfPage(clamped);
+
+    if (viewMode === 'all') {
+      setTimeout(() => {
+        const node = pageNodeMapRef.current.get(clamped);
+        if (node?.scrollIntoView) {
+          node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 120);
+    }
+  }, [jumpToPage, safeStart, safeEnd, viewMode]);
+
+  // Render single active page + silently pre-warm next page in background
+  useEffect(() => {
+    if (!pdfDoc || viewMode !== 'single') return;
+
+    let cancelled = false;
+    const clampedPage = Math.min(Math.max(currentPdfPage, safeStart), safeEnd);
+
+    const renderSinglePage = async () => {
+      setRenderingPage(true);
+      try {
+        if (singleRenderTaskRef.current) {
+          try {
+            singleRenderTaskRef.current.cancel();
+          } catch {
+            // ignore
+          }
+          singleRenderTaskRef.current = null;
+        }
+
+        const page = await pdfDoc.getPage(clampedPage);
+        if (cancelled) return;
+
+        const canvas = singleCanvasRef.current;
+        if (!canvas) return;
+
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) return;
+
+        const outputScale = Math.min(window.devicePixelRatio || 1, 1.5);
+        const viewport = page.getViewport({ scale });
+
+        canvas.width = Math.floor(viewport.width * outputScale);
+        canvas.height = Math.floor(viewport.height * outputScale);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+
+        const transform =
+          outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
+
+        const task = page.render({
+          canvasContext: ctx,
+          transform,
+          viewport,
+        });
+        singleRenderTaskRef.current = task;
+
+        await task.promise;
+        if (!cancelled) {
+          setRenderingPage(false);
+
+          // Pre-warm next page silently so clicking "Next" feels instant
+          if (clampedPage + 1 <= safeEnd) {
+            pdfDoc.getPage(clampedPage + 1).catch(() => {});
+          }
+        }
+      } catch (err) {
+        if (err?.name !== 'RenderingCancelledException' && !cancelled) {
+          setRenderingPage(false);
+        }
       }
-    } catch {
-      setIsFullscreen((prev) => !prev);
-    }
-  }, []);
+    };
 
+    renderSinglePage();
+
+    return () => {
+      cancelled = true;
+      if (singleRenderTaskRef.current) {
+        try {
+          singleRenderTaskRef.current.cancel();
+        } catch {
+          // ignore
+        }
+        singleRenderTaskRef.current = null;
+      }
+    };
+  }, [pdfDoc, viewMode, currentPdfPage, scale, safeStart, safeEnd]);
+
+  // Fullscreen listener
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -252,101 +456,127 @@ export default function ChapterPdfViewer({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  const totalInChapter = chapterPages.length;
-  const currentIndexInChapter = Math.max(
-    1,
-    Math.min(totalInChapter, currentPdfPage - safeStart + 1),
-  );
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await containerRef.current?.requestFullscreen?.();
+      } else {
+        await document.exitFullscreen?.();
+      }
+    } catch {
+      // fallback if fullscreen blocked
+    }
+  }, []);
 
-  const clampedMaxPdfPage = pdfDoc
-    ? Math.min(safeEnd, pdfDoc.numPages)
-    : safeEnd;
-  const validChapterPages = chapterPages.filter((p) => p <= clampedMaxPdfPage);
+  const registerPageNode = useCallback((pageNum, el) => {
+    if (el) {
+      pageNodeMapRef.current.set(pageNum, el);
+    } else {
+      pageNodeMapRef.current.delete(pageNum);
+    }
+  }, []);
+
+  const goPrev = () => setCurrentPdfPage((p) => Math.max(safeStart, p - 1));
+  const goNext = () => setCurrentPdfPage((p) => Math.min(safeEnd, p + 1));
+  const zoomOut = () => setScale((s) => Math.max(0.7, Number((s - 0.15).toFixed(2))));
+  const zoomIn = () => setScale((s) => Math.min(2.2, Number((s + 0.15).toFixed(2))));
+  const zoomReset = () => setScale(1.15);
+
+  const getPrintedPageFor = (pdfPage) => {
+    if (!printedStartPage) return null;
+    const offset = pdfPage - safeStart;
+    return Number(printedStartPage) + offset;
+  };
+
+  const chapterRelativeIndex = Math.max(1, currentPdfPage - safeStart + 1);
+  const totalChapterPages = chapterPages.length;
+  const printedRangeLabel =
+    printedStartPage && printedEndPage
+      ? `Book p.${printedStartPage}–${printedEndPage}`
+      : `Book p.${safeStart}–${safeEnd}`;
 
   return (
     <div
       ref={containerRef}
-      className={`bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden transition-all ${
-        isFullscreen ? 'fixed inset-0 z-50 rounded-none flex flex-col' : ''
+      className={`rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 shadow-sm flex flex-col ${
+        isFullscreen ? 'h-screen w-screen rounded-none' : ''
       }`}
     >
-      {/* Viewer Top Bar */}
-      <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center shrink-0">
+      {/* Top Dark Toolbar */}
+      <div className="bg-slate-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center shrink-0">
             <BookOpen className="w-4 h-4 text-indigo-300" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-bold truncate">
-                Chapter {chapterNumber}: {chapterTitle}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold">
+              <h3 className="font-semibold text-sm text-white truncate">
+                Chapter {chapterNumber}: {chapterTitle || 'Selected Chapter'}
+              </h3>
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
                 Original Textbook PDF
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 truncate">
-              {bookTitle} • {totalInChapter} Chapter Pages (PDF p.{safeStart}–{safeEnd}
-              {printedStartPage ? ` • Book p.${printedStartPage}–${printedEndPage}` : ''})
+            <p className="text-xs text-slate-400 truncate mt-0.5">
+              {bookTitle} • {totalChapterPages} Chapter Pages (PDF p.{safeStart}–
+              {safeEnd} • {printedRangeLabel})
             </p>
           </div>
         </div>
 
         {/* Viewer Controls */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* View Mode Toggle */}
-          <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Single vs All Pages Toggle */}
+          <div className="flex items-center bg-slate-800 rounded-lg p-0.5 border border-slate-700">
             <button
               type="button"
               onClick={() => setViewMode('single')}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 transition-colors ${
+              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition ${
                 viewMode === 'single'
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
-              title="Single Page View"
             >
               <FileText className="w-3.5 h-3.5" />
               Single
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('scroll')}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 transition-colors ${
-                viewMode === 'scroll'
-                  ? 'bg-indigo-600 text-white'
+              onClick={() => setViewMode('all')}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition ${
+                viewMode === 'all'
+                  ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
-              title="All Chapter Pages Scroll View"
             >
               <Layers className="w-3.5 h-3.5" />
-              All ({validChapterPages.length})
+              All ({totalChapterPages})
             </button>
           </div>
 
           {/* Zoom Controls */}
-          <div className="inline-flex items-center rounded-lg bg-slate-800 border border-slate-700">
+          <div className="flex items-center bg-slate-800 rounded-lg px-1.5 py-1 border border-slate-700 gap-1">
             <button
               type="button"
-              onClick={() => setScale((s) => Math.max(0.6, +(s - 0.15).toFixed(2)))}
-              className="p-1.5 text-slate-300 hover:text-white"
+              onClick={zoomOut}
               title="Zoom Out"
+              className="p-1 text-slate-300 hover:text-white hover:bg-slate-700 rounded transition"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
-              onClick={() => setScale(1.15)}
-              className="px-2 text-[11px] font-semibold text-slate-200 hover:text-white"
+              onClick={zoomReset}
               title="Reset Zoom"
+              className="text-xs font-medium text-slate-200 px-1.5 hover:text-white"
             >
               {Math.round(scale * 100)}%
             </button>
             <button
               type="button"
-              onClick={() => setScale((s) => Math.min(2.2, +(s + 0.15).toFixed(2)))}
-              className="p-1.5 text-slate-300 hover:text-white"
+              onClick={zoomIn}
               title="Zoom In"
+              className="p-1 text-slate-300 hover:text-white hover:bg-slate-700 rounded transition"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -356,123 +586,129 @@ export default function ChapterPdfViewer({
           <button
             type="button"
             onClick={toggleFullscreen}
-            className="p-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 hover:text-white"
-            title={isFullscreen ? 'Exit Fullscreen' : 'Full-Screen Reading'}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg border border-slate-700 transition"
           >
             {isFullscreen ? (
-              <Minimize2 className="w-4 h-4" />
+              <Minimize2 className="w-3.5 h-3.5" />
             ) : (
-              <Maximize2 className="w-4 h-4" />
+              <Maximize2 className="w-3.5 h-3.5" />
             )}
           </button>
         </div>
       </div>
 
-      {/* Single-Page Navigation Bar */}
-      {viewMode === 'single' && pdfDoc && !loadingPdf && !pdfError && (
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            disabled={currentPdfPage <= safeStart}
-            onClick={() => setCurrentPdfPage((p) => Math.max(safeStart, p - 1))}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-          >
-            <ChevronLeft className="w-4 h-4" />
-            Previous Page
-          </button>
+      {/* Main Viewport */}
+      <div
+        className={`relative overflow-auto bg-slate-100/90 flex-1 ${
+          isFullscreen ? 'h-[calc(100vh-112px)]' : 'h-[540px]'
+        }`}
+      >
+        {loadingDoc ? (
+          <div className="h-full flex flex-col items-center justify-center p-8 text-center">
+            <Loader2 className="w-8 h-8 text-indigo-600 animate-spin mb-3" />
+            <p className="text-sm font-semibold text-slate-800">
+              Streaming original textbook pages...
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              Loading Chapter {chapterNumber} (PDF pages {safeStart}–{safeEnd}) — cached for instant chapter switching
+            </p>
+          </div>
+        ) : error ? (
+          <div className="h-full flex flex-col items-center justify-center p-8 text-center">
+            <AlertCircle className="w-8 h-8 text-rose-500 mb-2" />
+            <p className="text-sm font-semibold text-slate-800">{error}</p>
+            <button
+              type="button"
+              onClick={() => {
+                pdfDocCache.delete(bookId);
+                setPdfDoc(null);
+                setError('');
+                setLoadingDoc(true);
+                window.location.reload();
+              }}
+              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Retry Loading PDF
+            </button>
+          </div>
+        ) : viewMode === 'single' ? (
+          <div className="min-h-full flex flex-col items-center justify-start p-4">
+            <div className="relative bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
+              {renderingPage && (
+                <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/80 text-white text-[11px] font-medium">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Loading p.{currentPdfPage}...
+                </div>
+              )}
+              <canvas ref={singleCanvasRef} className="block max-w-full h-auto" />
+            </div>
+          </div>
+        ) : (
+          <div className="p-4 space-y-5 flex flex-col items-center">
+            {chapterPages.map((p, idx) => (
+              <LazyPdfPageCanvas
+                key={`${bookId}-${p}`}
+                pdfDoc={pdfDoc}
+                pageNumber={p}
+                chapterRelativeNumber={idx + 1}
+                printedPageNumber={getPrintedPageFor(p)}
+                scale={scale}
+                eager={idx < 2 || p === currentPdfPage}
+                registerRef={registerPageNode}
+              />
+            ))}
+          </div>
+        )}
+      </div>
 
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-            <span>Chapter Page</span>
+      {/* Bottom Navigation Bar */}
+      <div className="bg-white border-t border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="text-slate-500">
+          Showing strictly Chapter {chapterNumber} boundaries (PDF p.{safeStart}–
+          {safeEnd}). Other chapters are excluded.
+        </div>
+
+        {viewMode === 'single' && !loadingDoc && !error ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={goPrev}
+              disabled={currentPdfPage <= safeStart}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              Prev
+            </button>
+
             <select
               value={currentPdfPage}
               onChange={(e) => setCurrentPdfPage(Number(e.target.value))}
-              className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-bold text-indigo-700"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
-              {validChapterPages.map((p, idx) => (
+              {chapterPages.map((p, i) => (
                 <option key={p} value={p}>
-                  {idx + 1} / {validChapterPages.length} (PDF p.{p})
+                  Page {i + 1} / {totalChapterPages} (PDF p.{p})
                 </option>
               ))}
             </select>
-          </div>
 
-          <button
-            type="button"
-            disabled={currentPdfPage >= clampedMaxPdfPage}
-            onClick={() =>
-              setCurrentPdfPage((p) => Math.min(clampedMaxPdfPage, p + 1))
-            }
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-          >
-            Next Page
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {/* PDF Canvas Area */}
-      <div
-        className={`bg-slate-100/90 overflow-auto p-4 sm:p-6 ${
-          isFullscreen ? 'flex-1' : 'max-h-[680px]'
-        }`}
-      >
-        {loadingPdf ? (
-          <div className="py-20 flex flex-col items-center justify-center gap-3">
-            <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
-            <p className="text-sm font-semibold text-slate-700">
-              Loading original textbook pages...
-            </p>
-            <p className="text-xs text-slate-500">
-              Preparing Chapter {chapterNumber} (PDF pages {safeStart}–{safeEnd})
-            </p>
+            <button
+              type="button"
+              onClick={goNext}
+              disabled={currentPdfPage >= safeEnd}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            >
+              Next
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
           </div>
-        ) : pdfError ? (
-          <div className="py-12 px-4 max-w-md mx-auto text-center space-y-2">
-            <AlertCircle className="w-8 h-8 text-rose-500 mx-auto" />
-            <p className="text-sm font-bold text-slate-900">
-              Unable to display PDF pages
-            </p>
-            <p className="text-xs text-slate-600">{pdfError}</p>
-          </div>
-        ) : pdfDoc ? (
-          viewMode === 'single' ? (
-            <PdfPageCanvas
-              pdfDoc={pdfDoc}
-              pageNumber={Math.min(currentPdfPage, clampedMaxPdfPage)}
-              scale={scale}
-              chapterPageIndex={currentIndexInChapter}
-              totalChapterPages={validChapterPages.length}
-            />
-          ) : (
-            <div className="space-y-6">
-              {validChapterPages.map((pdfPageNum, idx) => (
-                <div
-                  key={pdfPageNum}
-                  id={`chapter-pdf-page-${pdfPageNum}`}
-                  className="scroll-mt-4"
-                >
-                  <PdfPageCanvas
-                    pdfDoc={pdfDoc}
-                    pageNumber={pdfPageNum}
-                    scale={scale}
-                    chapterPageIndex={idx + 1}
-                    totalChapterPages={validChapterPages.length}
-                  />
-                </div>
-              ))}
-            </div>
-          )
-        ) : null}
-      </div>
-
-      {/* Clear Chapter Boundary Footer */}
-      <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-        <span>
-          Showing strictly Chapter {chapterNumber} boundaries (PDF p.{safeStart}–{clampedMaxPdfPage}). Other chapters are excluded.
-        </span>
-        <span className="font-medium text-indigo-600">
-          Original uploaded file • Zero AI-rewritten pages
-        </span>
+        ) : (
+          <span className="text-indigo-600 font-medium">
+            Original uploaded file • Zero AI-rewritten pages
+          </span>
+        )}
       </div>
     </div>
   );
