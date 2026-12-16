@@ -105,7 +105,6 @@ function getBarColor(pct) {
 }
 
 export default function QuizGeneratorPage() {
-  // ===== CLASS / BOOK / CHAPTER SELECTION =====
   const [classes, setClasses] = useState([]);
   const [selectedClass, setSelectedClass] = useState('');
   const [books, setBooks] = useState([]);
@@ -115,7 +114,6 @@ export default function QuizGeneratorPage() {
   const [loadingMeta, setLoadingMeta] = useState(true);
   const [loadingChapters, setLoadingChapters] = useState(false);
 
-  // ===== PDF READER STATE =====
   const [showPdfReader, setShowPdfReader] = useState(true);
   const [pdfJumpTarget, setPdfJumpTarget] = useState(null);
   const pdfSectionRef = useRef(null);
@@ -124,8 +122,6 @@ export default function QuizGeneratorPage() {
   const preparationSectionRef = useRef(null);
   const practiceSectionRef = useRef(null);
 
-  // ===== ASSESSMENT PROFILE & STAGE STATE =====
-  // Stages: 'PRACTICE' | 'ASSESSMENT' | 'ANALYSIS' | 'PREPARATION'
   const [activeStage, setActiveStage] = useState('PRACTICE');
   const [assessmentLoading, setAssessmentLoading] = useState(false);
   const [assessmentCompleted, setAssessmentCompleted] = useState(false);
@@ -134,38 +130,31 @@ export default function QuizGeneratorPage() {
   const [assessmentHistory, setAssessmentHistory] = useState([]);
   const [gateAlertMessage, setGateAlertMessage] = useState('');
 
-  // ===== GENERAL ASSESSMENT SETUP STATE =====
-  const [coverageType, setCoverageType] = useState('FULL_CHAPTER'); // SELECTED_TOPICS | HALF_CHAPTER | FULL_CHAPTER
+  const [coverageType, setCoverageType] = useState('FULL_CHAPTER');
   const [assessmentSelectedTopics, setAssessmentSelectedTopics] = useState([]);
   const [generatingAssessment, setGeneratingAssessment] = useState(false);
 
-  // ===== PERSONALIZED PRACTICE QUIZ SETUP STATE (NO DIFFICULTY CALIBRATION!) =====
   const [selectedPracticeTopics, setSelectedPracticeTopics] = useState([]);
   const [customPrompt, setCustomPrompt] = useState('');
   const [questionCount, setQuestionCount] = useState(10);
   const [generatingPersonalized, setGeneratingPersonalized] = useState(false);
   const [outOfChapterWarning, setOutOfChapterWarning] = useState(null);
 
-  // ===== ACTIVE QUIZ RUNNER (SHARED FOR BOTH GENERAL ASSESSMENT & PERSONALIZED QUIZ) =====
-  // activeQuiz: { mode: 'GENERAL_ASSESSMENT' | 'PERSONALIZED_PRACTICE', assessmentId, quizSessionId?, coverageType?, personalizationNote?, questions: [] }
   const [activeQuiz, setActiveQuiz] = useState(null);
   const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
   const [answers, setAnswers] = useState({});
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [submittingQuiz, setSubmittingQuiz] = useState(false);
 
-  // ===== RESULTS & REVIEW STATE =====
   const [latestGeneralReview, setLatestGeneralReview] = useState(null);
   const [showGeneralReview, setShowGeneralReview] = useState(false);
   const [personalizedResult, setPersonalizedResult] = useState(null);
   const [showPersonalizedReview, setShowPersonalizedReview] = useState(false);
 
-  // ===== RECENT HISTORY & LECTURE PLAYER MODAL =====
   const [recentHistory, setRecentHistory] = useState([]);
   const [activeLectureModal, setActiveLectureModal] = useState(null);
   const [pageError, setPageError] = useState('');
 
-  // ===== DERIVED SELECTED ENTITIES =====
   const selectedBook = useMemo(
     () => books.find((b) => String(b._id || b.id) === String(selectedBookId)) || null,
     [books, selectedBookId],
@@ -179,7 +168,6 @@ export default function QuizGeneratorPage() {
     [chapters, selectedChapterId],
   );
 
-  // Normalize extracted topics from the selected chapter
   const chapterTopics = useMemo(() => {
     if (!selectedChapter) return [];
     const rawList = Array.isArray(selectedChapter.extractedTopics)
@@ -220,7 +208,6 @@ export default function QuizGeneratorPage() {
       .filter((t) => Boolean(t.topicName));
   }, [selectedChapter]);
 
-  // Quiz timer
   useEffect(() => {
     if (!activeQuiz) return;
     const timer = setInterval(() => {
@@ -229,7 +216,6 @@ export default function QuizGeneratorPage() {
     return () => clearInterval(timer);
   }, [activeQuiz]);
 
-  // Load recent quiz history
   const fetchRecentHistory = useCallback(async () => {
     try {
       const res = await apiFetch('/textbook-quiz/history');
@@ -246,29 +232,25 @@ export default function QuizGeneratorPage() {
     }
   }, []);
 
-  // 1. Initial load: fetch available classes with uploaded textbooks + history
+  // 1. Initial load: fetch classes + uploaded books in 1 single fast call + history
   useEffect(() => {
     let mounted = true;
     const init = async () => {
       setLoadingMeta(true);
       setPageError('');
       try {
-        const res = await apiFetch('/textbook-quiz/classes');
-        const list = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.classes)
-            ? res.classes
-            : [];
+        const res = await apiFetch('/textbook-quiz/assessment/catalog');
+        const list = Array.isArray(res?.classes) ? res.classes : [];
         if (!mounted) return;
         setClasses(list);
         if (list.length > 0) {
           const preferred =
             list.find((c) =>
-              String(c.className || c.name || '')
+              String(c.className || '')
                 .toLowerCase()
                 .includes('9'),
             ) || list[0];
-          setSelectedClass(String(preferred.className || preferred.name || ''));
+          setSelectedClass(String(preferred.className || ''));
         }
       } catch (err) {
         if (mounted) {
@@ -287,48 +269,30 @@ export default function QuizGeneratorPage() {
     };
   }, [fetchRecentHistory]);
 
-  // 2. When class changes -> load uploaded books for that class
+  // 2. When class changes -> pick uploaded books directly from cached catalog
   useEffect(() => {
     if (!selectedClass) {
       setBooks([]);
       setSelectedBookId('');
       return;
     }
-    let mounted = true;
-    const loadBooks = async () => {
-      try {
-        const res = await apiFetch(
-          `/textbook-quiz/books?className=${encodeURIComponent(selectedClass)}`,
-        );
-        const list = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.books)
-            ? res.books
-            : [];
-        if (!mounted) return;
-        setBooks(list);
-        if (list.length > 0) {
-          const physicsBook =
-            list.find((b) =>
-              `${b.subjectName || b.subject?.name || ''} ${b.title || ''}`
-                .toLowerCase()
-                .includes('physics'),
-            ) || list[0];
-          setSelectedBookId(String(physicsBook._id || physicsBook.id));
-        } else {
-          setSelectedBookId('');
-        }
-      } catch (err) {
-        if (mounted) setPageError(err?.message || 'Failed to load books.');
-      }
-    };
-    loadBooks();
-    return () => {
-      mounted = false;
-    };
-  }, [selectedClass]);
+    const clsObj = classes.find((c) => c.className === selectedClass);
+    const list = Array.isArray(clsObj?.books) ? clsObj.books : [];
+    setBooks(list);
+    if (list.length > 0) {
+      const physicsBook =
+        list.find((b) =>
+          `${b.subjectName || ''} ${b.title || ''}`
+            .toLowerCase()
+            .includes('physics'),
+        ) || list[0];
+      setSelectedBookId(String(physicsBook._id || physicsBook.id));
+    } else {
+      setSelectedBookId('');
+    }
+  }, [selectedClass, classes]);
 
-  // 3. When book changes -> load chapters
+  // 3. When book changes -> load chapters + extracted topics
   useEffect(() => {
     if (!selectedBookId) {
       setChapters([]);
@@ -341,13 +305,11 @@ export default function QuizGeneratorPage() {
       setPageError('');
       try {
         const res = await apiFetch(
-          `/textbook-quiz/books/${encodeURIComponent(selectedBookId)}/chapters`,
+          `/textbook-quiz/assessment/chapters?bookId=${encodeURIComponent(
+            selectedBookId,
+          )}`,
         );
-        const list = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.chapters)
-            ? res.chapters
-            : [];
+        const list = Array.isArray(res?.chapters) ? res.chapters : [];
         if (!mounted) return;
         setChapters(list);
         if (list.length > 0) {
@@ -367,13 +329,12 @@ export default function QuizGeneratorPage() {
     };
   }, [selectedBookId]);
 
-  // Helper key for browser-persisted saved prompt (survives refresh & navigation!)
   const promptStorageKey = useMemo(() => {
     if (!selectedBookId || !selectedChapterId) return '';
     return `paperpilot_saved_prompt_${selectedBookId}_${selectedChapterId}`;
   }, [selectedBookId, selectedChapterId]);
 
-  // 4. When chapter changes -> fetch General Assessment status + restore saved custom prompt!
+  // 4. When chapter changes -> fetch General Assessment status + restore saved prompt
   const fetchAssessmentStatus = useCallback(async (bookId, chapterId) => {
     if (!bookId || !chapterId) return;
     setAssessmentLoading(true);
@@ -401,7 +362,6 @@ export default function QuizGeneratorPage() {
         Array.isArray(statusRes?.history) ? statusRes.history : [],
       );
 
-      // Restore saved custom prompt (prefer DB, fallback to localStorage)
       let restoredPrompt = String(statusRes?.savedCustomPrompt || '').trim();
       if (!restoredPrompt && typeof window !== 'undefined') {
         const localSaved = localStorage.getItem(
@@ -415,8 +375,6 @@ export default function QuizGeneratorPage() {
         ? statusRes.savedSelectedTopics
         : [];
       setSelectedPracticeTopics(restoredTopics);
-
-      // Default view keeps the student on Custom Practice / Overview, showing clear stage status
       setActiveStage('PRACTICE');
     } catch (err) {
       setPageError(
@@ -433,7 +391,6 @@ export default function QuizGeneratorPage() {
     fetchAssessmentStatus(selectedBookId, selectedChapterId);
   }, [selectedBookId, selectedChapterId, fetchAssessmentStatus]);
 
-  // Mirror customPrompt to localStorage so it survives instant refreshes
   const handleCustomPromptChange = (val) => {
     setCustomPrompt(val);
     setOutOfChapterWarning(null);
@@ -446,7 +403,6 @@ export default function QuizGeneratorPage() {
     }
   };
 
-  // Jump Original Textbook PDF Viewer to a specific page
   const handleJumpToPdfPage = (pageNum) => {
     const p = Number(pageNum);
     if (!Number.isFinite(p) || p < 1) return;
@@ -460,7 +416,6 @@ export default function QuizGeneratorPage() {
     }, 80);
   };
 
-  // Toggle practice topic selection
   const togglePracticeTopic = (topicName) => {
     setSelectedPracticeTopics((prev) =>
       prev.includes(topicName)
@@ -469,7 +424,6 @@ export default function QuizGeneratorPage() {
     );
   };
 
-  // Toggle General Assessment Selected Topics (max 10)
   const toggleAssessmentTopic = (topicName) => {
     setAssessmentSelectedTopics((prev) => {
       if (prev.includes(topicName)) {
@@ -480,7 +434,6 @@ export default function QuizGeneratorPage() {
     });
   };
 
-  // ===== CLICK "Generate Classic AI Quiz" (GATED BY GENERAL ASSESSMENT!) =====
   const handleGeneratePersonalizedQuiz = async (overridePrompt = null) => {
     if (!selectedBookId || !selectedChapterId) return;
     setPageError('');
@@ -489,12 +442,10 @@ export default function QuizGeneratorPage() {
     const promptToUse =
       overridePrompt !== null ? String(overridePrompt) : customPrompt;
 
-    // Persist immediately in browser too
     if (promptStorageKey && typeof window !== 'undefined' && promptToUse.trim()) {
       localStorage.setItem(promptStorageKey, promptToUse.trim());
     }
 
-    // STEP 4 & 5: If General Assessment NOT completed yet -> Save prompt, show alert, redirect to General AI Assessment!
     if (!assessmentCompleted) {
       setGeneratingPersonalized(true);
       try {
@@ -526,7 +477,6 @@ export default function QuizGeneratorPage() {
       return;
     }
 
-    // General Assessment IS completed -> Generate Personalized Practice Quiz (AI auto-calibrates difficulty!)
     setGeneratingPersonalized(true);
     setPersonalizedResult(null);
     setShowPersonalizedReview(false);
@@ -561,8 +511,7 @@ export default function QuizGeneratorPage() {
       if (res?.outOfChapter) {
         setOutOfChapterWarning({
           message:
-            res.message ||
-            'Requested topic was not found in this chapter.',
+            res.message || 'Requested topic was not found in this chapter.',
           suggestedTopics: Array.isArray(res.suggestedTopics)
             ? res.suggestedTopics
             : [],
@@ -597,7 +546,6 @@ export default function QuizGeneratorPage() {
     }
   };
 
-  // ===== START GENERAL AI ASSESSMENT (10 / 15 / 30 MCQs) =====
   const handleStartGeneralAssessment = async () => {
     if (!selectedBookId || !selectedChapterId) return;
     setPageError('');
@@ -639,7 +587,6 @@ export default function QuizGeneratorPage() {
     }
   };
 
-  // ===== SUBMIT ACTIVE QUIZ (GENERAL ASSESSMENT OR PERSONALIZED PRACTICE) =====
   const handleSubmitActiveQuiz = async () => {
     if (!activeQuiz) return;
     setSubmittingQuiz(true);
@@ -688,7 +635,6 @@ export default function QuizGeneratorPage() {
         setActiveStage('PRACTICE');
         fetchRecentHistory();
 
-        // Update assessment profile's improvement history in place
         setAssessmentProfile((prev) =>
           prev
             ? {
@@ -715,7 +661,6 @@ export default function QuizGeneratorPage() {
     }
   };
 
-  // ===== COMPUTED VALUES FOR ACTIVE QUIZ =====
   const answeredCount = useMemo(() => {
     if (!activeQuiz) return 0;
     return activeQuiz.questions.filter(
@@ -731,7 +676,6 @@ export default function QuizGeneratorPage() {
         ? 15
         : 30;
 
-  // Stage status helper for the 4-stage learning cycle indicator
   const stages = [
     {
       id: 'ASSESSMENT',
@@ -777,9 +721,6 @@ export default function QuizGeneratorPage() {
     },
   ];
 
-  // =========================================================================
-  // RENDER: ACTIVE QUIZ RUNNER (GENERAL ASSESSMENT OR PERSONALIZED PRACTICE)
-  // =========================================================================
   if (activeQuiz) {
     const q = activeQuiz.questions[currentQuestionIdx];
     const total = activeQuiz.questions.length;
@@ -788,7 +729,6 @@ export default function QuizGeneratorPage() {
 
     return (
       <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
-        {/* Quiz Runner Header */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -828,9 +768,7 @@ export default function QuizGeneratorPage() {
             </div>
             <button
               type="button"
-              onClick={() => {
-                setActiveQuiz(null);
-              }}
+              onClick={() => setActiveQuiz(null)}
               className="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-medium hover:bg-slate-50"
             >
               Exit
@@ -845,16 +783,16 @@ export default function QuizGeneratorPage() {
           </div>
         ) : null}
 
-        {/* Progress Bar */}
         <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
           <div
             className="h-full bg-indigo-600 transition-all duration-300"
-            style={{ width: `${Math.round(((currentQuestionIdx + 1) / total) * 100)}%` }}
+            style={{
+              width: `${Math.round(((currentQuestionIdx + 1) / total) * 100)}%`,
+            }}
           />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          {/* Question Card */}
           <div className="lg:col-span-3 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wide text-indigo-600">
@@ -918,7 +856,6 @@ export default function QuizGeneratorPage() {
               })}
             </div>
 
-            {/* Bottom Controls */}
             <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
               <button
                 type="button"
@@ -968,7 +905,6 @@ export default function QuizGeneratorPage() {
             </div>
           </div>
 
-          {/* Question Palette Sidebar */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col justify-between gap-4 h-fit">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
@@ -1014,7 +950,7 @@ export default function QuizGeneratorPage() {
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4" />
-                  Finish & Analyze ({answeredCount}/{total})
+                  Finish &amp; Analyze ({answeredCount}/{total})
                 </>
               )}
             </button>
@@ -1024,12 +960,8 @@ export default function QuizGeneratorPage() {
     );
   }
 
-  // =========================================================================
-  // MAIN QUIZ GENERATOR PAGE (EXISTING LAYOUT + 4-STAGE LEARNING CYCLE)
-  // =========================================================================
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      {/* Top Page Header (Preserved PaperPilot AI Styling) */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold border border-indigo-100 mb-2">
@@ -1055,7 +987,6 @@ export default function QuizGeneratorPage() {
         </Link>
       </div>
 
-      {/* Global Error Alert */}
       {pageError ? (
         <div className="rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3.5 text-sm flex items-start justify-between gap-3">
           <div className="flex items-start gap-2.5">
@@ -1072,7 +1003,6 @@ export default function QuizGeneratorPage() {
         </div>
       ) : null}
 
-      {/* Professional Gate Alert (Triggered when Student requests Personalized Quiz before General Assessment) */}
       {gateAlertMessage ? (
         <div className="rounded-2xl bg-amber-50 border-2 border-amber-300 p-4 shadow-sm flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -1103,11 +1033,8 @@ export default function QuizGeneratorPage() {
         </div>
       ) : null}
 
-      {/* Main 2-Column Layout (Matching Existing PaperPilot Structure) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* LEFT / MAIN COLUMN (9 cols) */}
         <div className="xl:col-span-9 space-y-6">
-          {/* 1. Class / Subject / Chapter Selector (Preserved) */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
@@ -1122,7 +1049,9 @@ export default function QuizGeneratorPage() {
                 >
                   {classes.length === 0 ? (
                     <option value="">
-                      {loadingMeta ? 'Loading classes...' : 'No uploaded textbooks'}
+                      {loadingMeta
+                        ? 'Loading classes...'
+                        : 'No uploaded textbooks'}
                     </option>
                   ) : (
                     classes.map((cls) => {
@@ -1130,7 +1059,8 @@ export default function QuizGeneratorPage() {
                       const count = cls.bookCount || cls.books?.length || 1;
                       return (
                         <option key={name} value={name}>
-                          {name} ({count} uploaded {count === 1 ? 'book' : 'books'})
+                          {name} ({count} uploaded{' '}
+                          {count === 1 ? 'book' : 'books'})
                         </option>
                       );
                     })
@@ -1177,7 +1107,9 @@ export default function QuizGeneratorPage() {
                 >
                   {chapters.length === 0 ? (
                     <option value="">
-                      {loadingChapters ? 'Loading chapters...' : 'No chapters found'}
+                      {loadingChapters
+                        ? 'Loading chapters...'
+                        : 'No chapters found'}
                     </option>
                   ) : (
                     chapters.map((ch) => {
@@ -1200,14 +1132,14 @@ export default function QuizGeneratorPage() {
             </div>
           </div>
 
-          {/* 2. 4-STAGE LEARNING CYCLE PROGRESS INDICATOR */}
           {selectedChapter ? (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
                   <GraduationCap className="w-4 h-4 text-indigo-600" />
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    Personalized Learning Stage — Chapter {selectedChapter.number}
+                    Personalized Learning Stage — Chapter{' '}
+                    {selectedChapter.number}
                   </span>
                 </div>
                 {assessmentLoading ? (
@@ -1276,7 +1208,6 @@ export default function QuizGeneratorPage() {
             </div>
           ) : null}
 
-          {/* 3. ORIGINAL TEXTBOOK CHAPTER READER (Preserved & Fast-Cached) */}
           {selectedBook && selectedChapter ? (
             <div ref={pdfSectionRef} className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -1318,9 +1249,6 @@ export default function QuizGeneratorPage() {
             </div>
           ) : null}
 
-          {/* =============================================================== */}
-          {/* SECTION A: GENERAL AI ASSESSMENT (MANDATORY FIRST STEP)        */}
-          {/* =============================================================== */}
           {selectedChapter &&
           (activeStage === 'ASSESSMENT' || !assessmentCompleted) ? (
             <div
@@ -1348,7 +1276,8 @@ export default function QuizGeneratorPage() {
                 {assessmentCompleted ? (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Completed ({assessmentProfile?.overallScore ?? 0}%) — Retake Available
+                    Completed ({assessmentProfile?.overallScore ?? 0}%) — Retake
+                    Available
                   </span>
                 ) : null}
               </div>
@@ -1361,9 +1290,7 @@ export default function QuizGeneratorPage() {
                 </div>
               ) : null}
 
-              {/* 3 Coverage Options */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* Option 1: Selected Topics (10 MCQs) */}
                 <button
                   type="button"
                   onClick={() => setCoverageType('SELECTED_TOPICS')}
@@ -1391,7 +1318,6 @@ export default function QuizGeneratorPage() {
                   </p>
                 </button>
 
-                {/* Option 2: Half Chapter (15 MCQs) */}
                 <button
                   type="button"
                   onClick={() => setCoverageType('HALF_CHAPTER')}
@@ -1418,7 +1344,6 @@ export default function QuizGeneratorPage() {
                   </p>
                 </button>
 
-                {/* Option 3: Full Chapter (30 MCQs) */}
                 <button
                   type="button"
                   onClick={() => setCoverageType('FULL_CHAPTER')}
@@ -1446,7 +1371,6 @@ export default function QuizGeneratorPage() {
                 </button>
               </div>
 
-              {/* Topic Picker when Option 1 (Selected Topics) is active */}
               {coverageType === 'SELECTED_TOPICS' ? (
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
@@ -1534,7 +1458,6 @@ export default function QuizGeneratorPage() {
                 </div>
               ) : null}
 
-              {/* Action Row */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
                 <p className="text-xs text-slate-500">
                   Automatic Question Count:{' '}
@@ -1566,9 +1489,6 @@ export default function QuizGeneratorPage() {
             </div>
           ) : null}
 
-          {/* =============================================================== */}
-          {/* SECTION B: STAGE 2 — AUTOMATIC AI PERFORMANCE ANALYSIS          */}
-          {/* =============================================================== */}
           {assessmentCompleted &&
           assessmentProfile &&
           (activeStage === 'ANALYSIS' || activeStage === 'PREPARATION') ? (
@@ -1589,8 +1509,8 @@ export default function QuizGeneratorPage() {
                   </h2>
                   <p className="text-xs text-slate-500 mt-1">
                     Coverage:{' '}
-                    {(assessmentProfile.coverageType || '').replace(/_/g, ' ')} •{' '}
-                    {assessmentProfile.totalQuestions} Questions Evaluated
+                    {(assessmentProfile.coverageType || '').replace(/_/g, ' ')}{' '}
+                    • {assessmentProfile.totalQuestions} Questions Evaluated
                   </p>
                 </div>
 
@@ -1622,7 +1542,6 @@ export default function QuizGeneratorPage() {
                 </div>
               </div>
 
-              {/* Objective Backend Score Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="rounded-xl bg-indigo-50 border border-indigo-100 p-4">
                   <div className="text-xs font-semibold text-indigo-700">
@@ -1658,7 +1577,6 @@ export default function QuizGeneratorPage() {
                 </div>
               </div>
 
-              {/* Topic-Wise Analysis */}
               <div className="space-y-3">
                 <h3 className="text-sm font-bold text-slate-900">
                   Topic-Wise Performance Breakdown
@@ -1713,7 +1631,6 @@ export default function QuizGeneratorPage() {
                 </div>
               </div>
 
-              {/* Optional Question-by-Question Review */}
               {latestGeneralReview && latestGeneralReview.length > 0 ? (
                 <div className="border-t border-slate-100 pt-4">
                   <button
@@ -1787,9 +1704,6 @@ export default function QuizGeneratorPage() {
             </div>
           ) : null}
 
-          {/* =============================================================== */}
-          {/* SECTION C: STAGE 3 — AI PERSONALIZED PREPARATION PLAN           */}
-          {/* =============================================================== */}
           {assessmentCompleted &&
           assessmentProfile &&
           (activeStage === 'ANALYSIS' || activeStage === 'PREPARATION') ? (
@@ -1812,7 +1726,6 @@ export default function QuizGeneratorPage() {
                 ) : null}
               </div>
 
-              {/* Weak vs Strong Topics Summary */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-4 space-y-2.5">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-rose-700">
@@ -1835,7 +1748,8 @@ export default function QuizGeneratorPage() {
                     </p>
                   )}
 
-                  {(assessmentProfile.needsImprovementTopics || []).length > 0 ? (
+                  {(assessmentProfile.needsImprovementTopics || []).length >
+                  0 ? (
                     <div className="pt-2 border-t border-rose-100">
                       <span className="text-[11px] font-bold text-amber-700 block mb-1.5">
                         Needs Improvement (50–74%):
@@ -1882,7 +1796,6 @@ export default function QuizGeneratorPage() {
                 </div>
               </div>
 
-              {/* Recommended Textbook Pages */}
               {Array.isArray(
                 assessmentProfile.aiLearningPlan?.recommendedTextbookPages,
               ) &&
@@ -1920,7 +1833,6 @@ export default function QuizGeneratorPage() {
                 </div>
               ) : null}
 
-              {/* Real Recommended Recorded Lectures (Matched ONLY to Weak Topics) */}
               <div className="space-y-2.5">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Play className="w-4 h-4 text-rose-600" />
@@ -1975,14 +1887,14 @@ export default function QuizGeneratorPage() {
                 ) : (
                   <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
                     {(assessmentProfile.weakTopics || []).length === 0 &&
-                    (assessmentProfile.needsImprovementTopics || []).length === 0
+                    (assessmentProfile.needsImprovementTopics || []).length ===
+                      0
                       ? 'No remedial lectures needed—you performed strongly across all tested topics!'
                       : 'No recorded YouTube lectures matching your weak topics are linked in the Admin Panel for this chapter yet. Review the recommended original textbook pages above.'}
                   </p>
                 )}
               </div>
 
-              {/* Preparation Suggestions */}
               {Array.isArray(
                 assessmentProfile.aiLearningPlan?.preparationSuggestions,
               ) &&
@@ -2008,7 +1920,6 @@ export default function QuizGeneratorPage() {
                 </div>
               ) : null}
 
-              {/* Unlock & Return CTA */}
               <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs text-slate-600">
                   {customPrompt.trim() ? (
@@ -2042,12 +1953,8 @@ export default function QuizGeneratorPage() {
             </div>
           ) : null}
 
-          {/* =============================================================== */}
-          {/* SECTION D: EXISTING TOPICS + PERSONALIZED PRACTICE QUIZ SECTION */}
-          {/* =============================================================== */}
           {selectedChapter ? (
             <div ref={practiceSectionRef} className="space-y-6">
-              {/* Personalized Practice Result Card (After Submitting a Personalized Quiz) */}
               {personalizedResult ? (
                 <div className="bg-white rounded-2xl border-2 border-emerald-200 shadow-sm p-6 space-y-5">
                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -2110,7 +2017,6 @@ export default function QuizGeneratorPage() {
                     </div>
                   ) : null}
 
-                  {/* Topic Breakdown */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {(personalizedResult.topicBreakdown || []).map((t, i) => (
                       <div
@@ -2136,7 +2042,6 @@ export default function QuizGeneratorPage() {
                     ))}
                   </div>
 
-                  {/* Recommended Lectures for Remaining Weak Topics */}
                   {Array.isArray(personalizedResult.recommendedLectures) &&
                   personalizedResult.recommendedLectures.length > 0 ? (
                     <div className="space-y-2">
@@ -2144,22 +2049,23 @@ export default function QuizGeneratorPage() {
                         Recommended Lectures for Remaining Weak Topics
                       </h4>
                       <div className="flex flex-wrap gap-2">
-                        {personalizedResult.recommendedLectures.map((lec, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => setActiveLectureModal(lec)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold hover:bg-rose-100"
-                          >
-                            <Play className="w-3.5 h-3.5" />
-                            {lec.title} ({lec.matchedTopic})
-                          </button>
-                        ))}
+                        {personalizedResult.recommendedLectures.map(
+                          (lec, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => setActiveLectureModal(lec)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold hover:bg-rose-100"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                              {lec.title} ({lec.matchedTopic})
+                            </button>
+                          ),
+                        )}
                       </div>
                     </div>
                   ) : null}
 
-                  {/* Review Toggle */}
                   <div>
                     <button
                       type="button"
@@ -2230,7 +2136,6 @@ export default function QuizGeneratorPage() {
                 </div>
               ) : null}
 
-              {/* Extracted Chapter Topics (Preserved!) */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -2343,7 +2248,6 @@ export default function QuizGeneratorPage() {
                 )}
               </div>
 
-              {/* Personalized Practice Quiz Section (Previously Custom AI Prompt — Difficulty Calibration REMOVED!) */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
@@ -2384,7 +2288,6 @@ export default function QuizGeneratorPage() {
                   ) : null}
                 </div>
 
-                {/* Personalization Status Strip (Replaces Removed Difficulty Calibration Controls) */}
                 {assessmentCompleted && assessmentProfile ? (
                   <div className="rounded-xl bg-indigo-50/70 border border-indigo-100 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div className="space-y-0.5">
@@ -2402,14 +2305,16 @@ export default function QuizGeneratorPage() {
                     </div>
                     {assessmentProfile.strongTopics?.length > 0 ? (
                       <span className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-800 font-semibold">
-                        Avoiding basic repeats on {assessmentProfile.strongTopics.length}{' '}
-                        strong {assessmentProfile.strongTopics.length === 1 ? 'topic' : 'topics'}
+                        Avoiding basic repeats on{' '}
+                        {assessmentProfile.strongTopics.length} strong{' '}
+                        {assessmentProfile.strongTopics.length === 1
+                          ? 'topic'
+                          : 'topics'}
                       </span>
                     ) : null}
                   </div>
                 ) : null}
 
-                {/* Custom Prompt Input (Saved & Restored Automatically!) */}
                 <div className="space-y-2.5">
                   <textarea
                     rows={3}
@@ -2423,7 +2328,6 @@ export default function QuizGeneratorPage() {
                     className="w-full rounded-xl border border-slate-200 p-3.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
 
-                  {/* Quick Prompt Chips */}
                   <div className="flex flex-wrap gap-2">
                     {assessmentCompleted &&
                     assessmentProfile?.weakTopics?.length > 0 ? (
@@ -2436,7 +2340,8 @@ export default function QuizGeneratorPage() {
                         }
                         className="px-3 py-1.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold hover:bg-rose-100"
                       >
-                        Practice my weak topics ({assessmentProfile.weakTopics.length})
+                        Practice my weak topics (
+                        {assessmentProfile.weakTopics.length})
                       </button>
                     ) : null}
                     <button
@@ -2480,7 +2385,6 @@ export default function QuizGeneratorPage() {
                   </div>
                 </div>
 
-                {/* Out-of-Chapter Guardrail Suggestion Box */}
                 {outOfChapterWarning ? (
                   <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-2">
                     <div className="text-xs font-bold text-amber-900">
@@ -2508,7 +2412,6 @@ export default function QuizGeneratorPage() {
                   </div>
                 ) : null}
 
-                {/* Number of Questions + Generate Button (ZERO Difficulty Level Buttons!) */}
                 <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
                   <div className="space-y-1.5">
                     <span className="block text-xs font-bold text-slate-600">
@@ -2556,9 +2459,7 @@ export default function QuizGeneratorPage() {
           ) : null}
         </div>
 
-        {/* RIGHT SIDEBAR COLUMN (3 cols) */}
         <div className="xl:col-span-3 space-y-5">
-          {/* Chapter Improvement Tracker */}
           {assessmentCompleted && assessmentProfile ? (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
               <div className="flex items-center justify-between">
@@ -2628,7 +2529,6 @@ export default function QuizGeneratorPage() {
             </div>
           ) : null}
 
-          {/* Recent Quiz History (Preserved!) */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Award className="w-4 h-4 text-indigo-600" />
@@ -2697,7 +2597,6 @@ export default function QuizGeneratorPage() {
         </div>
       </div>
 
-      {/* Embedded YouTube Recorded Lecture Modal */}
       {activeLectureModal ? (
         <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full overflow-hidden">
