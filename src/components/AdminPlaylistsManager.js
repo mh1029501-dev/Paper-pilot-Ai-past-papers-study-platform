@@ -13,6 +13,7 @@ import {
   ListVideo,
   PlayCircle,
   RefreshCw,
+  Tag,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
 import { Card, Badge } from '@/components/ui/uikit';
@@ -40,6 +41,7 @@ const emptyForm = {
   chapterId: '',
   chapterNumber: '',
   chapterName: '',
+  topic: '',
   lectureTitle: '',
   youtubeUrl: '',
 };
@@ -68,8 +70,8 @@ export default function AdminPlaylistsManager() {
       const savedList = Array.isArray(res?.items)
         ? res.items
         : Array.isArray(res?.playlists)
-        ? res.playlists
-        : [];
+          ? res.playlists
+          : [];
       setClasses(clsList);
       setItems(savedList);
 
@@ -102,26 +104,44 @@ export default function AdminPlaylistsManager() {
 
   const selectedClassObj = useMemo(
     () => classes.find((c) => c.name === form.className) || classes[0] || null,
-    [classes, form.className]
+    [classes, form.className],
   );
 
   const formSubjects = useMemo(
-    () => (Array.isArray(selectedClassObj?.subjects) ? selectedClassObj.subjects : []),
-    [selectedClassObj]
+    () =>
+      Array.isArray(selectedClassObj?.subjects)
+        ? selectedClassObj.subjects
+        : [],
+    [selectedClassObj],
   );
 
   const selectedSubjectObj = useMemo(
     () => formSubjects.find((s) => s.name === form.subjectName) || null,
-    [formSubjects, form.subjectName]
+    [formSubjects, form.subjectName],
   );
 
   const formBooks = useMemo(
-    () => (Array.isArray(selectedSubjectObj?.books) ? selectedSubjectObj.books : []),
-    [selectedSubjectObj]
+    () =>
+      Array.isArray(selectedSubjectObj?.books) ? selectedSubjectObj.books : [],
+    [selectedSubjectObj],
   );
 
-  // Real chapters strictly for selected Class + Subject (+ Book if book-specific chapters exist)
+  const selectedBookObj = useMemo(
+    () =>
+      formBooks.find((b) => (form.bookId ? b.id === form.bookId : b.title === form.bookName)) ||
+      null,
+    [formBooks, form.bookId, form.bookName],
+  );
+
+  // Real synced chapters strictly for the selected uploaded book first!
   const formChapters = useMemo(() => {
+    if (
+      selectedBookObj &&
+      Array.isArray(selectedBookObj.chapters) &&
+      selectedBookObj.chapters.length > 0
+    ) {
+      return selectedBookObj.chapters;
+    }
     const subChapters = Array.isArray(selectedSubjectObj?.chapters)
       ? selectedSubjectObj.chapters
       : [];
@@ -130,7 +150,20 @@ export default function AdminPlaylistsManager() {
       if (bookSpecific.length > 0) return bookSpecific;
     }
     return subChapters;
-  }, [selectedSubjectObj, form.bookId]);
+  }, [selectedBookObj, selectedSubjectObj, form.bookId]);
+
+  const selectedChapterObj = useMemo(
+    () => formChapters.find((c) => c.id === form.chapterId) || null,
+    [formChapters, form.chapterId],
+  );
+
+  const chapterTopicSuggestions = useMemo(
+    () =>
+      Array.isArray(selectedChapterObj?.topics)
+        ? selectedChapterObj.topics
+        : [],
+    [selectedChapterObj],
+  );
 
   const filterSubjects = useMemo(() => {
     if (!filterClass) {
@@ -149,7 +182,7 @@ export default function AdminPlaylistsManager() {
       if (filterLinkType && item.linkType !== filterLinkType) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
-        const hay = `${item.className} ${item.subjectName} ${item.bookName} ${item.chapterName || ''} ${item.lectureTitle || item.playlistTitle || ''} ${item.youtubeUrl || item.playlistUrl || ''}`.toLowerCase();
+        const hay = `${item.className} ${item.subjectName} ${item.bookName} ${item.chapterName || ''} ${item.topic || ''} ${item.lectureTitle || item.playlistTitle || ''} ${item.youtubeUrl || item.playlistUrl || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -169,6 +202,7 @@ export default function AdminPlaylistsManager() {
       chapterId: '',
       chapterNumber: '',
       chapterName: '',
+      topic: '',
     }));
   };
 
@@ -183,6 +217,7 @@ export default function AdminPlaylistsManager() {
       chapterId: '',
       chapterNumber: '',
       chapterName: '',
+      topic: '',
     }));
   };
 
@@ -195,6 +230,7 @@ export default function AdminPlaylistsManager() {
       chapterId: '',
       chapterNumber: '',
       chapterName: '',
+      topic: '',
     }));
   };
 
@@ -205,6 +241,7 @@ export default function AdminPlaylistsManager() {
       chapterId: ch?.id || '',
       chapterNumber: ch ? ch.number : '',
       chapterName: ch ? ch.title : '',
+      topic: '',
     }));
   };
 
@@ -247,6 +284,7 @@ export default function AdminPlaylistsManager() {
             : null,
         chapterName:
           form.linkType === 'chapter_wise' ? form.chapterName.trim() : '',
+        topic: form.linkType === 'chapter_wise' ? form.topic.trim() : '',
         lectureTitle: form.lectureTitle.trim(),
         playlistTitle: form.lectureTitle.trim(),
         youtubeUrl: form.youtubeUrl.trim(),
@@ -260,7 +298,7 @@ export default function AdminPlaylistsManager() {
         });
         setNotice({
           type: 'success',
-          text: res.message || 'Updated successfully!',
+          text: res.message || 'Lecture mapping updated successfully!',
         });
       } else {
         const res = await apiFetch('/playlists/admin', {
@@ -276,6 +314,7 @@ export default function AdminPlaylistsManager() {
       setForm((prev) => ({
         ...prev,
         id: '',
+        topic: '',
         lectureTitle: '',
         youtubeUrl: '',
       }));
@@ -305,6 +344,7 @@ export default function AdminPlaylistsManager() {
           ? item.chapterNumber
           : '',
       chapterName: item.chapterName || '',
+      topic: item.topic || '',
       lectureTitle: item.lectureTitle || item.playlistTitle || '',
       youtubeUrl: item.youtubeUrl || item.playlistUrl || '',
     });
@@ -319,6 +359,7 @@ export default function AdminPlaylistsManager() {
         setForm((prev) => ({
           ...prev,
           id: '',
+          topic: '',
           lectureTitle: '',
           youtubeUrl: '',
         }));
@@ -334,11 +375,10 @@ export default function AdminPlaylistsManager() {
     <div className="space-y-5">
       {notice.text && (
         <div
-          className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 ${
-            notice.type === 'error'
+          className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 ${notice.type === 'error'
               ? 'bg-rose-50 text-rose-700 border border-rose-200'
               : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-          }`}
+            }`}
         >
           <span className="inline-flex items-center gap-2">
             {notice.type === 'error' ? (
@@ -366,11 +406,11 @@ export default function AdminPlaylistsManager() {
               <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
                 <YoutubeIcon className="w-5 h-5 text-rose-600" />
                 {form.id
-                  ? 'Edit Recorded Lecture Link'
+                  ? 'Edit & Map Recorded Lecture'
                   : 'Add Recorded Lecture Link'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Add Complete Subject Playlists and individual Chapter-Wise YouTube links.
+                Map Complete Playlists or Chapter/Topic YouTube lectures directly to uploaded textbooks (Class 9–12).
               </p>
             </div>
             {form.id && (
@@ -380,6 +420,7 @@ export default function AdminPlaylistsManager() {
                   setForm((prev) => ({
                     ...prev,
                     id: '',
+                    topic: '',
                     lectureTitle: '',
                     youtubeUrl: '',
                   }))
@@ -435,7 +476,7 @@ export default function AdminPlaylistsManager() {
             {/* 3. Book */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                3. Select Book *
+                3. Select Uploaded Textbook *
               </label>
               <select
                 value={form.bookName}
@@ -473,22 +514,20 @@ export default function AdminPlaylistsManager() {
                       linkType: 'complete_playlist',
                     }))
                   }
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    form.linkType === 'complete_playlist'
+                  className={`p-3 rounded-xl border text-left transition-all ${form.linkType === 'complete_playlist'
                       ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-bold">
                     <ListVideo className="w-4 h-4 shrink-0" />
                     Complete Playlist
                   </div>
                   <p
-                    className={`text-[10px] mt-0.5 ${
-                      form.linkType === 'complete_playlist'
+                    className={`text-[10px] mt-0.5 ${form.linkType === 'complete_playlist'
                         ? 'text-rose-100'
                         : 'text-slate-500'
-                    }`}
+                      }`}
                   >
                     Complete subject playlist
                   </p>
@@ -502,34 +541,33 @@ export default function AdminPlaylistsManager() {
                       linkType: 'chapter_wise',
                     }))
                   }
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    form.linkType === 'chapter_wise'
+                  className={`p-3 rounded-xl border text-left transition-all ${form.linkType === 'chapter_wise'
                       ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-bold">
                     <PlayCircle className="w-4 h-4 shrink-0" />
                     Chapter-Wise Lecture
                   </div>
                   <p
-                    className={`text-[10px] mt-0.5 ${
-                      form.linkType === 'chapter_wise'
+                    className={`text-[10px] mt-0.5 ${form.linkType === 'chapter_wise'
                         ? 'text-indigo-100'
                         : 'text-slate-500'
-                    }`}
+                      }`}
                   >
-                    Individual chapter video/playlist
+                    Individual chapter/topic video
                   </p>
                 </button>
               </div>
             </div>
 
-            {/* Chapter Selection (for Chapter-Wise Lecture) */}
+            {/* Chapter & Topic Mapping (for Chapter-Wise Lecture) */}
             {form.linkType === 'chapter_wise' && (
               <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2.5">
                 <label className="block text-[11px] font-bold text-indigo-900">
-                  Select Chapter ({form.className} {form.subjectName}) *
+                  Select Synced Textbook Chapter ({form.className}{' '}
+                  {form.subjectName}) *
                 </label>
 
                 {formChapters.length > 0 ? (
@@ -539,7 +577,7 @@ export default function AdminPlaylistsManager() {
                     className="w-full px-3 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-semibold"
                     required
                   >
-                    <option value="">-- Choose Chapter --</option>
+                    <option value="">-- Choose Synced Chapter --</option>
                     {formChapters.map((ch) => (
                       <option key={ch.id} value={ch.id}>
                         Chapter {ch.number}: {ch.title}
@@ -572,8 +610,32 @@ export default function AdminPlaylistsManager() {
                   </div>
                 )}
 
+                {/* Optional Topic Mapping */}
+                <div>
+                  <label className="block text-[11px] font-bold text-indigo-900 mb-1">
+                    Specific Textbook Topic (Optional — for exact topic matching)
+                  </label>
+                  <input
+                    type="text"
+                    list="chapter-topic-suggestions"
+                    value={form.topic}
+                    onChange={(e) =>
+                      setForm({ ...form, topic: e.target.value })
+                    }
+                    placeholder="e.g. Computer Systems, Vernier Callipers, Newton's Laws..."
+                    className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs"
+                  />
+                  {chapterTopicSuggestions.length > 0 && (
+                    <datalist id="chapter-topic-suggestions">
+                      {chapterTopicSuggestions.map((tp, idx) => (
+                        <option key={`${tp}-${idx}`} value={tp} />
+                      ))}
+                    </datalist>
+                  )}
+                </div>
+
                 <p className="text-[10px] text-indigo-700">
-                  You can add multiple lectures to the same chapter (Lecture 1, Lecture 2, etc.).
+                  Tip: Mapping a lecture to its exact Book, Chapter, and Topic makes it automatically recommended inside Books Viewer, Quiz Results, and AI Study Assistant.
                 </p>
               </div>
             )}
@@ -627,19 +689,18 @@ export default function AdminPlaylistsManager() {
             <button
               type="submit"
               disabled={saving}
-              className={`w-full py-3 rounded-xl text-white text-xs font-bold transition-colors disabled:opacity-50 ${
-                form.linkType === 'complete_playlist'
+              className={`w-full py-3 rounded-xl text-white text-xs font-bold transition-colors disabled:opacity-50 ${form.linkType === 'complete_playlist'
                   ? 'bg-rose-600 hover:bg-rose-700'
                   : 'bg-indigo-600 hover:bg-indigo-700'
-              }`}
+                }`}
             >
               {saving
                 ? 'Saving...'
                 : form.id
-                ? 'Update Link'
-                : form.linkType === 'complete_playlist'
-                ? 'Save Complete Subject Playlist'
-                : 'Save Chapter-Wise Lecture'}
+                  ? 'Update Lecture Mapping'
+                  : form.linkType === 'complete_playlist'
+                    ? 'Save Complete Subject Playlist'
+                    : 'Save Chapter-Wise Lecture'}
             </button>
           </form>
         </Card>
@@ -652,7 +713,7 @@ export default function AdminPlaylistsManager() {
                 Saved Recorded Lectures ({filteredItems.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Complete Subject Playlists and Chapter-Wise Lectures live for students.
+                Click Edit on any existing lecture to reassign it to a newly uploaded textbook, chapter, or topic without creating duplicates.
               </p>
             </div>
             <button
@@ -660,7 +721,9 @@ export default function AdminPlaylistsManager() {
               onClick={loadData}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+              />
               Refresh
             </button>
           </div>
@@ -713,7 +776,7 @@ export default function AdminPlaylistsManager() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by class, subject, chapter, or title..."
+              placeholder="Search by class, subject, chapter, topic, or title..."
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
             />
           </div>
@@ -746,16 +809,21 @@ export default function AdminPlaylistsManager() {
                             {item.subjectName}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                              isChapter
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${isChapter
                                 ? 'bg-indigo-100 text-indigo-700'
                                 : 'bg-rose-100 text-rose-700'
-                            }`}
+                              }`}
                           >
                             {isChapter
                               ? 'Chapter-Wise Lecture'
                               : 'Complete Subject Playlist'}
                           </span>
+                          {item.topic && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 text-[10px] font-bold">
+                              <Tag className="w-2.5 h-2.5" />
+                              {item.topic}
+                            </span>
+                          )}
                         </div>
 
                         {isChapter && item.chapterName && (
@@ -791,7 +859,7 @@ export default function AdminPlaylistsManager() {
                           type="button"
                           onClick={() => handleEdit(item)}
                           className="p-2 rounded-lg bg-white border border-slate-200 text-indigo-600 hover:bg-indigo-50"
-                          title="Edit"
+                          title="Edit / Reassign Book, Chapter & Topic"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>

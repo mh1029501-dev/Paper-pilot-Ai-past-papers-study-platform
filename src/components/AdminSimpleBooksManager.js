@@ -6,7 +6,6 @@ import {
   Upload,
   Trash2,
   Edit3,
-  Plus,
   Loader2,
   CheckCircle2,
   AlertCircle,
@@ -14,19 +13,19 @@ import {
   RefreshCw,
   Sliders,
   ExternalLink,
-  X,
+  Layers,
 } from 'lucide-react';
 import { apiFetch, uploadFileDirectToCloudinary } from '@/lib/apiclient';
 import { Card, Badge, ProgressBar, Modal } from '@/components/ui/uikit';
 
 const STATUS_BADGES = {
-  UPLOADED: { label: 'Uploaded (Not Processed)', variant: 'neutral' },
+  UPLOADED: { label: 'Uploaded (Not Synced)', variant: 'neutral' },
   PROCESSING: { label: 'Processing...', variant: 'warning' },
   EXTRACTING_PAGES: { label: 'Extracting Pages...', variant: 'warning' },
-  DETECTING_CHAPTERS: { label: 'Detecting Chapters...', variant: 'warning' },
-  EXTRACTING_TOPICS: { label: 'Extracting Topics...', variant: 'warning' },
-  GENERATING_EMBEDDINGS: { label: 'Generating Embeddings...', variant: 'warning' },
-  COMPLETED: { label: 'AI Processed & Ready', variant: 'success' },
+  DETECTING_CHAPTERS: { label: 'Syncing Chapters...', variant: 'warning' },
+  EXTRACTING_TOPICS: { label: 'Chapters Synced (Ready to Index)', variant: 'warning' },
+  GENERATING_EMBEDDINGS: { label: 'Deep Indexing & Embeddings...', variant: 'warning' },
+  COMPLETED: { label: 'AI Synced & Ready', variant: 'success' },
   FAILED: { label: 'Processing Failed', variant: 'danger' },
 };
 
@@ -35,6 +34,7 @@ export default function AdminSimpleBooksManager() {
   const [classes, setClasses] = useState([]);
   const [books, setBooks] = useState([]);
   const [bookStatuses, setBookStatuses] = useState({});
+  const [classFilter, setClassFilter] = useState('ALL');
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -51,8 +51,9 @@ export default function AdminSimpleBooksManager() {
   const [uploadPct, setUploadPct] = useState(0);
   const [saving, setSaving] = useState(false);
 
-  // AI Processing State
+  // AI Sync & Deep Processing State
   const [processingBookId, setProcessingBookId] = useState(null);
+  const [syncingOnlyBookId, setSyncingOnlyBookId] = useState(null);
   const [liveProcessText, setLiveProcessText] = useState('');
   const [liveProcessPct, setLiveProcessPct] = useState(0);
 
@@ -83,7 +84,6 @@ export default function AdminSimpleBooksManager() {
         }
       }
 
-      // Fetch AI processing statuses for uploaded books
       const statusEntries = await Promise.all(
         bookList.map(async (b) => {
           try {
@@ -116,6 +116,11 @@ export default function AdminSimpleBooksManager() {
     const cls = classes.find((c) => c.id === classId);
     return cls?.subjects || [];
   }, [classes, classId]);
+
+  const filteredBooks = useMemo(() => {
+    if (classFilter === 'ALL') return books;
+    return books.filter((b) => b.className === classFilter);
+  }, [books, classFilter]);
 
   const handleClassChange = (newClsId) => {
     setClassId(newClsId);
@@ -164,7 +169,9 @@ export default function AdminSimpleBooksManager() {
       }
 
       if (!finalPdfUrl) {
-        throw new Error('Please upload a textbook PDF file or paste a valid PDF URL.');
+        throw new Error(
+          'Please upload a textbook PDF file or paste a valid PDF URL.',
+        );
       }
 
       if (editingId) {
@@ -182,7 +189,9 @@ export default function AdminSimpleBooksManager() {
             ...(originalFileName ? { originalFileName } : {}),
           }),
         });
-        setSuccessMsg('Book updated successfully!');
+        setSuccessMsg(
+          'Book updated & chapters synchronized! You can click "Process with AI" anytime to deep-index topics, exercises & embeddings.',
+        );
       } else {
         await apiFetch('/books/admin', {
           method: 'POST',
@@ -201,7 +210,7 @@ export default function AdminSimpleBooksManager() {
           }),
         });
         setSuccessMsg(
-          'Book uploaded! Now click "Process with AI" on the book card to extract all pages, chapters, topics & embeddings.',
+          'Book uploaded and PDF chapters auto-synced! Click "Process with AI" on the book card to deep-index all topics, exercises, and semantic embeddings.',
         );
       }
 
@@ -238,53 +247,79 @@ export default function AdminSimpleBooksManager() {
     }
   };
 
-  // Complete Step-by-Step AI Textbook Processing (Zero Serverless Timeouts!)
+  // Quick 1-Click PDF Chapter Sync (Detaches old mismatched seeded chapters & reads real PDF TOC)
+  const handleSyncChaptersOnly = async (book) => {
+    setError('');
+    setSuccessMsg('');
+    setSyncingOnlyBookId(book.id);
+    try {
+      const res = await apiFetch(
+        `/study-assistant/admin/books/${encodeURIComponent(book.id)}/sync`,
+        { method: 'POST' },
+      );
+      setSuccessMsg(
+        `Synced "${book.title}" — ${res.totalChapters || 0} real chapters detected across ${res.totalPages || 0} PDF pages! Books Viewer, Quiz Generator, Lectures & Study Assistant are now synchronized.`,
+      );
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to sync PDF chapters.');
+    } finally {
+      setSyncingOnlyBookId(null);
+    }
+  };
+
+  // Complete Step-by-Step AI Textbook Sync + Deep Indexing (Zero Serverless Timeouts!)
   const handleProcessBookWithAi = async (book) => {
     setError('');
     setSuccessMsg('');
     setProcessingBookId(book.id);
     setLiveProcessPct(10);
-    setLiveProcessText('Step 1: Extracting every PDF page & detecting exact chapters...');
+    setLiveProcessText(
+      'Step 1: Reading uploaded PDF & synchronizing exact real chapters (detaching stale chapters)...',
+    );
 
     try {
       const structRes = await apiFetch(
-        `/textbook-quiz/admin/books/${encodeURIComponent(book.id)}/process-structure`,
+        `/study-assistant/admin/books/${encodeURIComponent(book.id)}/sync`,
         { method: 'POST' },
       );
 
       const detectedChapters = structRes.chapters || [];
-      setLiveProcessPct(40);
+      setLiveProcessPct(35);
       setLiveProcessText(
-        `Detected ${detectedChapters.length} chapters across ${structRes.totalPages} pages. Extracting topics & generating embeddings...`,
+        `Synced ${detectedChapters.length} chapters across ${structRes.totalPages} pages. Deep-indexing topics, exercises & vector embeddings...`,
       );
 
       for (let i = 0; i < detectedChapters.length; i++) {
         const ch = detectedChapters[i];
         const pct = Math.min(
           95,
-          40 + Math.round(((i + 1) / Math.max(1, detectedChapters.length)) * 55),
+          35 +
+          Math.round(((i + 1) / Math.max(1, detectedChapters.length)) * 60),
         );
         setLiveProcessText(
-          `Extracting topics & embeddings for Chapter ${ch.number}/${detectedChapters.length}: ${ch.title}...`,
+          `Deep Indexing Chapter ${ch.number}/${detectedChapters.length}: ${ch.title} (Topics, Exercises & Embeddings)...`,
         );
         setLiveProcessPct(pct);
 
         await apiFetch(
-          `/textbook-quiz/admin/books/${encodeURIComponent(book.id)}/process-chapter/${encodeURIComponent(ch.id)}`,
+          `/study-assistant/admin/books/${encodeURIComponent(book.id)}/chapters/${encodeURIComponent(ch.id)}/index`,
           { method: 'POST' },
         );
       }
 
       setLiveProcessPct(100);
-      setLiveProcessText('Completed! Textbook is now ready for Classic AI Quiz Generator.');
+      setLiveProcessText(
+        'Completed! Book is now 100% synced across Books Viewer, Quiz Generator, Lectures & AI Study Assistant.',
+      );
       setSuccessMsg(
-        `"${book.title}" processed completely (${structRes.totalPages} pages, ${detectedChapters.length} chapters with topics & embeddings)!`,
+        `"${book.title}" processed completely (${structRes.totalPages} pages, ${detectedChapters.length} chapters with topics, exercises & embeddings)!`,
       );
       await loadData();
     } catch (err) {
       setError(
         err.message ||
-          'AI textbook processing encountered an error. You can retry anytime.',
+        'AI textbook processing encountered an error. You can retry anytime.',
       );
       await loadData();
     } finally {
@@ -316,10 +351,12 @@ export default function AdminSimpleBooksManager() {
 
   const handleSaveChapterPages = async (ch) => {
     setSavingChapterId(ch.id);
+    setError('');
     try {
-      await apiFetch(`/textbook-quiz/admin/chapters/${ch.id}/pages`, {
+      await apiFetch(`/study-assistant/admin/chapters/${ch.id}/mapping`, {
         method: 'PATCH',
         body: JSON.stringify({
+          number: Number(ch.number),
           title: ch.title,
           startPdfPage: Number(ch.startPdfPage),
           endPdfPage: Number(ch.endPdfPage),
@@ -327,7 +364,12 @@ export default function AdminSimpleBooksManager() {
           printedEndPage: Number(ch.printedEndPage),
         }),
       });
-      setSuccessMsg(`Updated page range for Chapter ${ch.number}: ${ch.title}`);
+      setSuccessMsg(
+        `Saved verified mapping for Chapter ${ch.number}: ${ch.title}`,
+      );
+      if (chaptersModalBook) {
+        await openChaptersModal(chaptersModalBook);
+      }
     } catch (err) {
       setError(err.message || 'Failed to update chapter page range.');
     } finally {
@@ -338,16 +380,19 @@ export default function AdminSimpleBooksManager() {
   const handleReExtractSingleChapter = async (ch) => {
     if (!chaptersModalBook) return;
     setReExtractingChapterId(ch.id);
+    setError('');
     try {
-      await apiFetch(
-        `/textbook-quiz/admin/books/${encodeURIComponent(chaptersModalBook.id)}/process-chapter/${encodeURIComponent(ch.id)}`,
+      const res = await apiFetch(
+        `/study-assistant/admin/books/${encodeURIComponent(chaptersModalBook.id)}/chapters/${encodeURIComponent(ch.id)}/index`,
         { method: 'POST' },
       );
       await openChaptersModal(chaptersModalBook);
       await loadData();
-      setSuccessMsg(`Re-extracted topics & embeddings for Chapter ${ch.number}!`);
+      setSuccessMsg(
+        `Deep indexed Chapter ${ch.number}: ${res.topicsCount || 0} topics, ${res.exercisesCount || 0} exercises & embeddings saved!`,
+      );
     } catch (err) {
-      setError(err.message || 'Failed to re-extract chapter topics.');
+      setError(err.message || 'Failed to deep index chapter.');
     } finally {
       setReExtractingChapterId(null);
     }
@@ -371,10 +416,17 @@ export default function AdminSimpleBooksManager() {
       {/* Upload / Edit Book Form */}
       <Card className="p-6 space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-indigo-600" />
-            {editingId ? 'Edit Uploaded Textbook' : 'Upload New Textbook PDF'}
-          </h2>
+          <div>
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-indigo-600" />
+              {editingId
+                ? 'Edit Uploaded Textbook'
+                : 'Upload New Textbook PDF (Class 9–12)'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Uploading a textbook automatically reads its PDF chapters and synchronizes Books Viewer, AI Quiz Generator, Recorded Lectures & AI Study Assistant.
+            </p>
+          </div>
           {editingId && (
             <button
               type="button"
@@ -390,7 +442,7 @@ export default function AdminSimpleBooksManager() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Class
+                Class (9–12) *
               </label>
               <select
                 value={classId}
@@ -408,7 +460,7 @@ export default function AdminSimpleBooksManager() {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Subject
+                Subject *
               </label>
               <select
                 value={subjectId}
@@ -426,15 +478,42 @@ export default function AdminSimpleBooksManager() {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Textbook Title
+                Textbook Title *
               </label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Physics 9 (PCTB / FBISE)"
+                placeholder="e.g. Computer Science 10 (PCTB / FBISE)"
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
                 required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Education Board / Publisher (Optional)
+              </label>
+              <input
+                type="text"
+                value={author}
+                onChange={(e) => setAuthor(e.target.value)}
+                placeholder="e.g. PCTB Lahore / FBISE Islamabad / Sindh Board"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Edition / Year (Optional)
+              </label>
+              <input
+                type="text"
+                value={edition}
+                onChange={(e) => setEdition(e.target.value)}
+                placeholder="e.g. 2025-26 Revised Edition"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
               />
             </div>
           </div>
@@ -482,12 +561,14 @@ export default function AdminSimpleBooksManager() {
             {saving ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Saving Textbook...
+                Uploading & Auto-Syncing Textbook...
               </>
             ) : (
               <>
                 <Upload className="w-4 h-4" />
-                {editingId ? 'Update Textbook' : 'Save & Publish Textbook'}
+                {editingId
+                  ? 'Update & Sync Textbook'
+                  : 'Upload, Publish & Auto-Sync Textbook'}
               </>
             )}
           </button>
@@ -506,17 +587,37 @@ export default function AdminSimpleBooksManager() {
           </div>
           <ProgressBar value={liveProcessPct} />
           <p className="text-[11px] text-indigo-700">
-            Please keep this tab open while AI processes every page, chapter boundary, topic, formula, numerical, exercise, and vector embedding.
+            Please keep this tab open while AI reads every chapter, extracts topics, definitions, formulas, exercises, and generates semantic embeddings.
           </p>
         </Card>
       )}
 
-      {/* Uploaded Books List with AI Processing Controls */}
+      {/* Uploaded Books List with AI Sync & Processing Controls */}
       <Card className="p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-bold text-slate-900">
-            Uploaded Textbooks ({books.length})
-          </h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-bold text-slate-900">
+              Uploaded Textbooks ({filteredBooks.length})
+            </h3>
+            <div className="flex flex-wrap items-center gap-1.5 ml-1">
+              {['ALL', 'Class 9', 'Class 10', 'Class 11', 'Class 12'].map(
+                (cls) => (
+                  <button
+                    key={cls}
+                    type="button"
+                    onClick={() => setClassFilter(cls)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${classFilter === cls
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                  >
+                    {cls === 'ALL' ? 'All Classes' : cls}
+                  </button>
+                ),
+              )}
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={loadData}
@@ -531,18 +632,19 @@ export default function AdminSimpleBooksManager() {
           <div className="py-10 text-center text-xs text-slate-500">
             Loading uploaded books...
           </div>
-        ) : books.length === 0 ? (
+        ) : filteredBooks.length === 0 ? (
           <div className="py-10 text-center text-xs text-slate-500">
-            No textbooks uploaded yet.
+            No uploaded textbooks found for this class.
           </div>
         ) : (
           <div className="space-y-3">
-            {books.map((b) => {
+            {filteredBooks.map((b) => {
               const st = bookStatuses[b.id];
               const procStatus = st?.processingStatus || 'UPLOADED';
               const badgeInfo =
                 STATUS_BADGES[procStatus] || STATUS_BADGES.UPLOADED;
               const isThisProcessing = processingBookId === b.id;
+              const isThisSyncing = syncingOnlyBookId === b.id;
 
               return (
                 <div
@@ -553,14 +655,27 @@ export default function AdminSimpleBooksManager() {
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="primary">{b.className}</Badge>
                       <Badge variant="neutral">{b.subjectName}</Badge>
-                      <Badge variant={badgeInfo.variant}>{badgeInfo.label}</Badge>
+                      <Badge variant={badgeInfo.variant}>
+                        {badgeInfo.label}
+                      </Badge>
+                      {b.author && (
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          {b.author}
+                        </span>
+                      )}
+                      {b.edition && (
+                        <span className="text-[11px] text-slate-400">
+                          • {b.edition}
+                        </span>
+                      )}
                     </div>
                     <h4 className="text-sm font-bold text-slate-900 truncate">
                       {b.title}
                     </h4>
                     <p className="text-xs text-slate-500">
                       {st?.totalPages || b.totalPages || 0} Pages •{' '}
-                      {st?.totalChapters || b.totalChapters || 0} Chapters
+                      {st?.totalChapters || b.totalChapters || 0} Synced
+                      Chapters
                       {st?.embeddingsReady ? ' • Embeddings Ready' : ''}
                     </p>
                     {st?.processingMessage && procStatus !== 'COMPLETED' && (
@@ -578,15 +693,29 @@ export default function AdminSimpleBooksManager() {
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      disabled={Boolean(processingBookId)}
+                      disabled={Boolean(processingBookId || syncingOnlyBookId)}
+                      onClick={() => handleSyncChaptersOnly(b)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-700 disabled:opacity-50"
+                      title="Quickly sync real PDF chapters across Books Viewer, Quiz Generator & Study Assistant"
+                    >
+                      {isThisSyncing ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Layers className="w-3.5 h-3.5" />
+                      )}
+                      {isThisSyncing ? 'Syncing...' : 'Sync PDF Chapters'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(processingBookId || syncingOnlyBookId)}
                       onClick={() => handleProcessBookWithAi(b)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-50 ${
-                        procStatus === 'FAILED'
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-50 ${procStatus === 'FAILED'
                           ? 'bg-rose-600 hover:bg-rose-700'
                           : procStatus === 'COMPLETED'
-                          ? 'bg-slate-700 hover:bg-slate-800'
-                          : 'bg-indigo-600 hover:bg-indigo-700'
-                      }`}
+                            ? 'bg-slate-700 hover:bg-slate-800'
+                            : 'bg-indigo-600 hover:bg-indigo-700'
+                        }`}
                     >
                       {isThisProcessing ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -596,8 +725,8 @@ export default function AdminSimpleBooksManager() {
                       {procStatus === 'FAILED'
                         ? 'Retry Processing'
                         : procStatus === 'COMPLETED'
-                        ? 'Reprocess AI'
-                        : 'Process with AI'}
+                          ? 'Reprocess AI'
+                          : 'Process with AI'}
                     </button>
 
                     {(st?.totalChapters > 0 || b.totalChapters > 0) && (
@@ -646,7 +775,7 @@ export default function AdminSimpleBooksManager() {
         )}
       </Card>
 
-      {/* Manual Chapter Page-Range Verification & Correction Modal */}
+      {/* Manual Chapter Page-Range Verification & Deep Indexing Modal */}
       <Modal
         open={Boolean(chaptersModalBook)}
         onClose={() => setChaptersModalBook(null)}
@@ -658,35 +787,61 @@ export default function AdminSimpleBooksManager() {
       >
         {modalLoading ? (
           <div className="py-10 text-center text-xs text-slate-500">
-            Loading detected chapters...
+            Loading synchronized chapters...
           </div>
         ) : (
           <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
             <p className="text-xs text-slate-500">
-              Verify auto-detected PDF page ranges below. If any chapter starts or ends on a different PDF page, edit the numbers, click Save, and then Re-extract Topics.
+              Verify auto-detected chapter titles and PDF page ranges below. Any change here updates Books Viewer, AI Quiz Generator, Recorded Lectures & AI Study Assistant simultaneously.
             </p>
             {modalChapters.map((ch) => (
               <div
                 key={ch.id}
                 className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-indigo-700">
-                    Chapter {ch.number} ({ch.topicsCount} extracted topics)
+                    Chapter {ch.number} ({ch.topicsCount || 0} indexed topics)
                   </span>
-                  {ch.pageRangeVerified && (
-                    <Badge variant="success">Verified</Badge>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {ch.topicsExtracted && (
+                      <Badge variant="primary">AI Indexed</Badge>
+                    )}
+                    {ch.pageRangeVerified && (
+                      <Badge variant="success">Verified</Badge>
+                    )}
+                  </div>
                 </div>
 
-                <input
-                  type="text"
-                  value={ch.title}
-                  onChange={(e) =>
-                    updateLocalChapterField(ch.id, 'title', e.target.value)
-                  }
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
-                />
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500">
+                      Ch #
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={ch.number}
+                      onChange={(e) =>
+                        updateLocalChapterField(ch.id, 'number', e.target.value)
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[10px] font-bold text-slate-500">
+                      Exact Chapter Title
+                    </label>
+                    <input
+                      type="text"
+                      value={ch.title}
+                      onChange={(e) =>
+                        updateLocalChapterField(ch.id, 'title', e.target.value)
+                      }
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                    />
+                  </div>
+                </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <div>
@@ -763,24 +918,26 @@ export default function AdminSimpleBooksManager() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
                     disabled={savingChapterId === ch.id}
                     onClick={() => handleSaveChapterPages(ch)}
                     className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold disabled:opacity-50"
                   >
-                    {savingChapterId === ch.id ? 'Saving...' : 'Save Page Range'}
+                    {savingChapterId === ch.id
+                      ? 'Saving...'
+                      : 'Save Chapter Mapping'}
                   </button>
                   <button
                     type="button"
                     disabled={reExtractingChapterId === ch.id}
                     onClick={() => handleReExtractSingleChapter(ch)}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-[11px] font-semibold text-indigo-700 disabled:opacity-50"
                   >
                     {reExtractingChapterId === ch.id
-                      ? 'Re-extracting...'
-                      : 'Re-extract Topics'}
+                      ? 'Deep Indexing...'
+                      : 'Deep Index Topics, Exercises & Embeddings'}
                   </button>
                 </div>
               </div>
