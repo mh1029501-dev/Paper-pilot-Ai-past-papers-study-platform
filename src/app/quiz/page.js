@@ -1,622 +1,910 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import {
-  BookOpen,
   Sparkles,
+  BookOpen,
   CheckCircle2,
-  XCircle,
   AlertCircle,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Award,
-  TrendingUp,
-  RotateCcw,
-  RefreshCw,
-  Eye,
+  AlertTriangle,
+  Lock,
+  Unlock,
   Play,
-  CheckSquare,
-  Square,
-  Send,
-  Loader2,
-  ExternalLink,
-  X,
-  FileText,
+  Clock,
+  ArrowRight,
+  ArrowLeft,
+  RotateCcw,
+  Target,
+  TrendingUp,
+  Award,
   Layers,
+  FileText,
+  ListChecks,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Brain,
+  Compass,
+  Send,
+  X,
+  ExternalLink,
+  BarChart3,
+  GraduationCap,
+  ShieldCheck,
+  RefreshCw,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
-import { Card, Badge, ProgressBar, Modal } from '@/components/ui/uikit';
 import ChapterPdfViewer from '@/components/ChapterPdfViewer';
 
-function extractYouTubeEmbedUrl(rawUrl) {
-  if (!rawUrl) return '';
-  try {
-    const parsed = new URL(rawUrl);
-    const listId = parsed.searchParams.get('list');
-    const videoId =
-      parsed.searchParams.get('v') ||
-      (parsed.hostname.includes('youtu.be')
-        ? parsed.pathname.replace(/^\//, '').split('/')[0]
-        : '') ||
-      (parsed.pathname.startsWith('/embed/')
-        ? parsed.pathname.split('/')[2]
-        : '');
+function cleanTopicName(raw) {
+  return String(raw || '')
+    .replace(/^\s*(?:chapter\s*)?\d+(?:\.\d+)*\s*[:.\-–—)]*\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-    if (videoId) {
-      return `https://www.youtube.com/embed/${videoId}${listId ? `?list=${listId}` : ''}`;
+function getYoutubeEmbedUrl(rawUrl, playlistId = '') {
+  const url = String(rawUrl || '').trim();
+  if (playlistId && !url.includes('watch?v=') && !url.includes('youtu.be/')) {
+    return `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(playlistId)}`;
+  }
+  if (!url) return '';
+  try {
+    const parsed = new URL(url);
+    const listParam = parsed.searchParams.get('list');
+    const vParam = parsed.searchParams.get('v');
+    if (vParam) {
+      return `https://www.youtube.com/embed/${encodeURIComponent(vParam)}${
+        listParam ? `?list=${encodeURIComponent(listParam)}` : ''
+      }`;
     }
-    if (listId) {
-      return `https://www.youtube.com/embed/videoseries?list=${listId}`;
+    if (parsed.hostname.includes('youtu.be')) {
+      const id = parsed.pathname.replace(/^\//, '').split('/')[0];
+      if (id) {
+        return `https://www.youtube.com/embed/${encodeURIComponent(id)}${
+          listParam ? `?list=${encodeURIComponent(listParam)}` : ''
+        }`;
+      }
+    }
+    if (parsed.pathname.includes('/embed/')) return url;
+    if (parsed.pathname.includes('/shorts/')) {
+      const id = parsed.pathname.split('/shorts/')[1]?.split('/')[0];
+      if (id) return `https://www.youtube.com/embed/${encodeURIComponent(id)}`;
+    }
+    if (listParam) {
+      return `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(listParam)}`;
     }
   } catch {
-    return '';
+    // ignore malformed URL
   }
   return '';
 }
 
-const DIFFICULTY_OPTIONS = [
-  {
-    id: 'Easy',
-    label: 'Easy',
-    desc: 'Basic definitions, units & fundamental textbook concepts',
-    color: 'emerald',
-  },
-  {
-    id: 'Medium',
-    label: 'Medium',
-    desc: 'Conceptual understanding, formulas & standard numericals',
-    color: 'indigo',
-  },
-  {
-    id: 'Hard',
-    label: 'Hard',
-    desc: 'Challenging numericals, reasoning & multi-topic application',
-    color: 'rose',
-  },
-];
+function formatTime(totalSeconds) {
+  const secs = Math.max(0, Number(totalSeconds) || 0);
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
 
-const QUESTION_COUNTS = [5, 10, 15, 20];
+function getStatusBadgeClasses(status) {
+  if (status === 'Strong') {
+    return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  }
+  if (status === 'Needs Improvement' || status === 'Moderate') {
+    return 'bg-amber-50 text-amber-700 border-amber-200';
+  }
+  return 'bg-rose-50 text-rose-700 border-rose-200';
+}
 
-export default function ClassicAiQuizGeneratorPage() {
-  // Catalog & Selection State
-  const [catalogLoading, setCatalogLoading] = useState(true);
+function getBarColor(pct) {
+  if (pct >= 75) return 'bg-emerald-500';
+  if (pct >= 50) return 'bg-amber-500';
+  return 'bg-rose-500';
+}
+
+export default function QuizGeneratorPage() {
+  // ===== CLASS / BOOK / CHAPTER SELECTION =====
   const [classes, setClasses] = useState([]);
-  const [selectedClass, setSelectedClass] = useState('Class 9');
+  const [selectedClass, setSelectedClass] = useState('');
+  const [books, setBooks] = useState([]);
   const [selectedBookId, setSelectedBookId] = useState('');
-
-  // Chapters & Chapter Details
-  const [chaptersLoading, setChaptersLoading] = useState(false);
-  const [activeBookMeta, setActiveBookMeta] = useState(null);
   const [chapters, setChapters] = useState([]);
   const [selectedChapterId, setSelectedChapterId] = useState('');
+  const [loadingMeta, setLoadingMeta] = useState(true);
+  const [loadingChapters, setLoadingChapters] = useState(false);
 
-  const [chapterDetailLoading, setChapterDetailLoading] = useState(false);
-  const [chapterDetail, setChapterDetail] = useState(null);
+  // ===== PDF READER STATE =====
+  const [showPdfReader, setShowPdfReader] = useState(true);
+  const [pdfJumpTarget, setPdfJumpTarget] = useState(null);
+  const pdfSectionRef = useRef(null);
+  const assessmentSectionRef = useRef(null);
+  const analysisSectionRef = useRef(null);
+  const preparationSectionRef = useRef(null);
+  const practiceSectionRef = useRef(null);
 
-  // PDF Viewer visibility & jump control
-  const [showPdfViewer, setShowPdfViewer] = useState(true);
-  const [jumpToPage, setJumpToPage] = useState(null);
+  // ===== ASSESSMENT PROFILE & STAGE STATE =====
+  // Stages: 'PRACTICE' | 'ASSESSMENT' | 'ANALYSIS' | 'PREPARATION'
+  const [activeStage, setActiveStage] = useState('PRACTICE');
+  const [assessmentLoading, setAssessmentLoading] = useState(false);
+  const [assessmentCompleted, setAssessmentCompleted] = useState(false);
+  const [assessmentVersionChanged, setAssessmentVersionChanged] = useState(false);
+  const [assessmentProfile, setAssessmentProfile] = useState(null);
+  const [assessmentHistory, setAssessmentHistory] = useState([]);
+  const [gateAlertMessage, setGateAlertMessage] = useState('');
 
-  // Topics & Custom Prompt Config
-  const [selectedTopicIds, setSelectedTopicIds] = useState([]);
+  // ===== GENERAL ASSESSMENT SETUP STATE =====
+  const [coverageType, setCoverageType] = useState('FULL_CHAPTER'); // SELECTED_TOPICS | HALF_CHAPTER | FULL_CHAPTER
+  const [assessmentSelectedTopics, setAssessmentSelectedTopics] = useState([]);
+  const [generatingAssessment, setGeneratingAssessment] = useState(false);
+
+  // ===== PERSONALIZED PRACTICE QUIZ SETUP STATE (NO DIFFICULTY CALIBRATION!) =====
+  const [selectedPracticeTopics, setSelectedPracticeTopics] = useState([]);
   const [customPrompt, setCustomPrompt] = useState('');
-  const [difficulty, setDifficulty] = useState('Medium');
   const [questionCount, setQuestionCount] = useState(10);
+  const [generatingPersonalized, setGeneratingPersonalized] = useState(false);
+  const [outOfChapterWarning, setOutOfChapterWarning] = useState(null);
 
-  // Generation & Error / Out-of-chapter State
-  const [generating, setGenerating] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [topicNotFoundInfo, setTopicNotFoundInfo] = useState(null);
-
-  // Active Quiz Session
+  // ===== ACTIVE QUIZ RUNNER (SHARED FOR BOTH GENERAL ASSESSMENT & PERSONALIZED QUIZ) =====
+  // activeQuiz: { mode: 'GENERAL_ASSESSMENT' | 'PERSONALIZED_PRACTICE', assessmentId, quizSessionId?, coverageType?, personalizationNote?, questions: [] }
   const [activeQuiz, setActiveQuiz] = useState(null);
-  const [currentQIndex, setCurrentQIndex] = useState(0);
+  const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
   const [answers, setAnswers] = useState({});
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingQuiz, setSubmittingQuiz] = useState(false);
 
-  // Results & Review State
-  const [quizResult, setQuizResult] = useState(null);
-  const [showReviewAnswers, setShowReviewAnswers] = useState(false);
+  // ===== RESULTS & REVIEW STATE =====
+  const [latestGeneralReview, setLatestGeneralReview] = useState(null);
+  const [showGeneralReview, setShowGeneralReview] = useState(false);
+  const [personalizedResult, setPersonalizedResult] = useState(null);
+  const [showPersonalizedReview, setShowPersonalizedReview] = useState(false);
 
-  // History & Video Modal
-  const [history, setHistory] = useState([]);
-  const [historyReviewAttempt, setHistoryReviewAttempt] = useState(null);
+  // ===== RECENT HISTORY & LECTURE PLAYER MODAL =====
+  const [recentHistory, setRecentHistory] = useState([]);
   const [activeLectureModal, setActiveLectureModal] = useState(null);
+  const [pageError, setPageError] = useState('');
 
-  // 1. Load uploaded textbook catalog & quiz history on mount
-  const loadCatalogAndHistory = async () => {
-    setCatalogLoading(true);
-    try {
-      const [catRes, histRes] = await Promise.all([
-        apiFetch('/textbook-quiz/catalog'),
-        apiFetch('/textbook-quiz/history'),
-      ]);
+  // ===== DERIVED SELECTED ENTITIES =====
+  const selectedBook = useMemo(
+    () => books.find((b) => String(b._id || b.id) === String(selectedBookId)) || null,
+    [books, selectedBookId],
+  );
 
-      const clsList = catRes.classes || [];
-      setClasses(clsList);
-      setHistory(histRes.attempts || []);
+  const selectedChapter = useMemo(
+    () =>
+      chapters.find(
+        (c) => String(c._id || c.id) === String(selectedChapterId),
+      ) || null,
+    [chapters, selectedChapterId],
+  );
 
-      // Prioritize Class 9 (or default student class if it has books)
-      const preferred =
-        clsList.find((c) => c.className === 'Class 9' && c.subjects?.length > 0) ||
-        clsList.find(
-          (c) => c.className === catRes.defaultClassName && c.subjects?.length > 0,
-        ) ||
-        clsList.find((c) => c.subjects?.length > 0) ||
-        clsList[0];
+  // Normalize extracted topics from the selected chapter
+  const chapterTopics = useMemo(() => {
+    if (!selectedChapter) return [];
+    const rawList = Array.isArray(selectedChapter.extractedTopics)
+      ? selectedChapter.extractedTopics
+      : Array.isArray(selectedChapter.topics)
+        ? selectedChapter.topics
+        : [];
 
-      if (preferred) {
-        setSelectedClass(preferred.className);
-        // Prefer Physics if uploaded in Class 9, otherwise first uploaded subject
-        const physicsSubj = preferred.subjects?.find(
-          (s) => s.subjectName.toLowerCase() === 'physics',
-        );
-        const initialSubj = physicsSubj || preferred.subjects?.[0];
-        if (initialSubj) {
-          setSelectedBookId(initialSubj.bookId);
+    return rawList
+      .map((item, idx) => {
+        if (typeof item === 'string') {
+          return {
+            id: `topic_${idx}`,
+            topicName: cleanTopicName(item),
+            startPdfPage: Number(selectedChapter.startPdfPage) || 1,
+            endPdfPage: Number(selectedChapter.endPdfPage) || 1,
+            summary: '',
+            definitionsCount: 0,
+            formulasCount: 0,
+          };
         }
-      }
-    } catch (err) {
-      setErrorMsg(err.message || 'Failed to load uploaded textbooks.');
-    } finally {
-      setCatalogLoading(false);
-    }
-  };
+        return {
+          id: String(item._id || item.id || `topic_${idx}`),
+          topicName: cleanTopicName(item.topicName || item.name || item.title || ''),
+          startPdfPage:
+            Number(item.startPdfPage) || Number(selectedChapter.startPdfPage) || 1,
+          endPdfPage:
+            Number(item.endPdfPage) || Number(selectedChapter.endPdfPage) || 1,
+          summary: String(item.summary || '').trim(),
+          definitionsCount: Array.isArray(item.definitions)
+            ? item.definitions.length
+            : Number(item.definitionsCount) || 0,
+          formulasCount: Array.isArray(item.formulas)
+            ? item.formulas.length
+            : Number(item.formulasCount) || 0,
+        };
+      })
+      .filter((t) => Boolean(t.topicName));
+  }, [selectedChapter]);
 
+  // Quiz timer
   useEffect(() => {
-    loadCatalogAndHistory();
+    if (!activeQuiz) return;
+    const timer = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeQuiz]);
+
+  // Load recent quiz history
+  const fetchRecentHistory = useCallback(async () => {
+    try {
+      const res = await apiFetch('/textbook-quiz/history');
+      const list = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.attempts)
+          ? res.attempts
+          : Array.isArray(res?.history)
+            ? res.history
+            : [];
+      setRecentHistory(list.slice(0, 8));
+    } catch {
+      // non-blocking
+    }
   }, []);
 
-  const currentClassObj = useMemo(
-    () => classes.find((c) => c.className === selectedClass) || null,
-    [classes, selectedClass],
-  );
+  // 1. Initial load: fetch available classes with uploaded textbooks + history
+  useEffect(() => {
+    let mounted = true;
+    const init = async () => {
+      setLoadingMeta(true);
+      setPageError('');
+      try {
+        const res = await apiFetch('/textbook-quiz/classes');
+        const list = Array.isArray(res)
+          ? res
+          : Array.isArray(res?.classes)
+            ? res.classes
+            : [];
+        if (!mounted) return;
+        setClasses(list);
+        if (list.length > 0) {
+          const preferred =
+            list.find((c) =>
+              String(c.className || c.name || '')
+                .toLowerCase()
+                .includes('9'),
+            ) || list[0];
+          setSelectedClass(String(preferred.className || preferred.name || ''));
+        }
+      } catch (err) {
+        if (mounted) {
+          setPageError(
+            err?.message || 'Unable to load uploaded textbook classes.',
+          );
+        }
+      } finally {
+        if (mounted) setLoadingMeta(false);
+      }
+    };
+    init();
+    fetchRecentHistory();
+    return () => {
+      mounted = false;
+    };
+  }, [fetchRecentHistory]);
 
-  const availableSubjects = useMemo(
-    () => currentClassObj?.subjects || [],
-    [currentClassObj],
-  );
+  // 2. When class changes -> load uploaded books for that class
+  useEffect(() => {
+    if (!selectedClass) {
+      setBooks([]);
+      setSelectedBookId('');
+      return;
+    }
+    let mounted = true;
+    const loadBooks = async () => {
+      try {
+        const res = await apiFetch(
+          `/textbook-quiz/books?className=${encodeURIComponent(selectedClass)}`,
+        );
+        const list = Array.isArray(res)
+          ? res
+          : Array.isArray(res?.books)
+            ? res.books
+            : [];
+        if (!mounted) return;
+        setBooks(list);
+        if (list.length > 0) {
+          const physicsBook =
+            list.find((b) =>
+              `${b.subjectName || b.subject?.name || ''} ${b.title || ''}`
+                .toLowerCase()
+                .includes('physics'),
+            ) || list[0];
+          setSelectedBookId(String(physicsBook._id || physicsBook.id));
+        } else {
+          setSelectedBookId('');
+        }
+      } catch (err) {
+        if (mounted) setPageError(err?.message || 'Failed to load books.');
+      }
+    };
+    loadBooks();
+    return () => {
+      mounted = false;
+    };
+  }, [selectedClass]);
 
-  // When class changes, automatically pick first uploaded subject for that class
-  const handleSelectClass = (clsName) => {
-    setSelectedClass(clsName);
-    setSelectedChapterId('');
-    setChapterDetail(null);
-    setChapters([]);
-    setSelectedTopicIds([]);
-    setTopicNotFoundInfo(null);
-    setErrorMsg('');
-
-    const clsObj = classes.find((c) => c.className === clsName);
-    const firstSubj = clsObj?.subjects?.[0];
-    setSelectedBookId(firstSubj ? firstSubj.bookId : '');
-  };
-
-  // 2. Load chapters when selectedBookId changes
+  // 3. When book changes -> load chapters
   useEffect(() => {
     if (!selectedBookId) {
       setChapters([]);
-      setActiveBookMeta(null);
       setSelectedChapterId('');
-      setChapterDetail(null);
       return;
     }
-
-    let active = true;
-    async function fetchBookChapters() {
-      setChaptersLoading(true);
-      setErrorMsg('');
-      setTopicNotFoundInfo(null);
+    let mounted = true;
+    const loadChapters = async () => {
+      setLoadingChapters(true);
+      setPageError('');
       try {
         const res = await apiFetch(
           `/textbook-quiz/books/${encodeURIComponent(selectedBookId)}/chapters`,
         );
-        if (!active) return;
-        setActiveBookMeta(res.book || null);
-        const chList = res.chapters || [];
-        setChapters(chList);
-        if (chList.length > 0) {
-          setSelectedChapterId(chList[0].id);
+        const list = Array.isArray(res)
+          ? res
+          : Array.isArray(res?.chapters)
+            ? res.chapters
+            : [];
+        if (!mounted) return;
+        setChapters(list);
+        if (list.length > 0) {
+          setSelectedChapterId(String(list[0]._id || list[0].id));
         } else {
           setSelectedChapterId('');
-          setChapterDetail(null);
         }
       } catch (err) {
-        if (active) setErrorMsg(err.message || 'Failed to load textbook chapters.');
+        if (mounted) setPageError(err?.message || 'Failed to load chapters.');
       } finally {
-        if (active) setChaptersLoading(false);
+        if (mounted) setLoadingChapters(false);
       }
-    }
-
-    fetchBookChapters();
+    };
+    loadChapters();
     return () => {
-      active = false;
+      mounted = false;
     };
   }, [selectedBookId]);
 
-  // 3. Load chapter details + extracted topics when selectedChapterId changes
-  useEffect(() => {
-    if (!selectedBookId || !selectedChapterId) {
-      setChapterDetail(null);
-      setSelectedTopicIds([]);
-      return;
-    }
-
-    let active = true;
-    async function fetchDetail() {
-      setChapterDetailLoading(true);
-      setTopicNotFoundInfo(null);
-      setErrorMsg('');
-      try {
-        const res = await apiFetch(
-          `/textbook-quiz/books/${encodeURIComponent(selectedBookId)}/chapters/${encodeURIComponent(selectedChapterId)}`,
-        );
-        if (!active) return;
-        setChapterDetail(res);
-        setSelectedTopicIds([]);
-        setCustomPrompt('');
-      } catch (err) {
-        if (active) setErrorMsg(err.message || 'Failed to load chapter topics.');
-      } finally {
-        if (active) setChapterDetailLoading(false);
-      }
-    }
-
-    fetchDetail();
-    return () => {
-      active = false;
-    };
+  // Helper key for browser-persisted saved prompt (survives refresh & navigation!)
+  const promptStorageKey = useMemo(() => {
+    if (!selectedBookId || !selectedChapterId) return '';
+    return `paperpilot_saved_prompt_${selectedBookId}_${selectedChapterId}`;
   }, [selectedBookId, selectedChapterId]);
 
-  // Live quiz timer
+  // 4. When chapter changes -> fetch General Assessment status + restore saved custom prompt!
+  const fetchAssessmentStatus = useCallback(async (bookId, chapterId) => {
+    if (!bookId || !chapterId) return;
+    setAssessmentLoading(true);
+    setPageError('');
+    setGateAlertMessage('');
+    setOutOfChapterWarning(null);
+    setPersonalizedResult(null);
+    setLatestGeneralReview(null);
+    setShowGeneralReview(false);
+    setShowPersonalizedReview(false);
+    setActiveQuiz(null);
+
+    try {
+      const statusRes = await apiFetch(
+        `/textbook-quiz/assessment/status?bookId=${encodeURIComponent(
+          bookId,
+        )}&chapterId=${encodeURIComponent(chapterId)}`,
+      );
+
+      const isDone = Boolean(statusRes?.completed);
+      setAssessmentCompleted(isDone);
+      setAssessmentVersionChanged(Boolean(statusRes?.versionChanged));
+      setAssessmentProfile(statusRes?.assessment || null);
+      setAssessmentHistory(
+        Array.isArray(statusRes?.history) ? statusRes.history : [],
+      );
+
+      // Restore saved custom prompt (prefer DB, fallback to localStorage)
+      let restoredPrompt = String(statusRes?.savedCustomPrompt || '').trim();
+      if (!restoredPrompt && typeof window !== 'undefined') {
+        const localSaved = localStorage.getItem(
+          `paperpilot_saved_prompt_${bookId}_${chapterId}`,
+        );
+        if (localSaved) restoredPrompt = localSaved;
+      }
+      setCustomPrompt(restoredPrompt);
+
+      const restoredTopics = Array.isArray(statusRes?.savedSelectedTopics)
+        ? statusRes.savedSelectedTopics
+        : [];
+      setSelectedPracticeTopics(restoredTopics);
+
+      // Default view keeps the student on Custom Practice / Overview, showing clear stage status
+      setActiveStage('PRACTICE');
+    } catch (err) {
+      setPageError(
+        err?.message || 'Unable to check chapter assessment status.',
+      );
+    } finally {
+      setAssessmentLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    if (!activeQuiz || quizResult) return;
-    const interval = setInterval(() => {
-      setElapsedSeconds((s) => s + 1);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [activeQuiz, quizResult]);
+    if (!selectedBookId || !selectedChapterId) return;
+    setAssessmentSelectedTopics([]);
+    fetchAssessmentStatus(selectedBookId, selectedChapterId);
+  }, [selectedBookId, selectedChapterId, fetchAssessmentStatus]);
 
-  const topics = chapterDetail?.topics || [];
+  // Mirror customPrompt to localStorage so it survives instant refreshes
+  const handleCustomPromptChange = (val) => {
+    setCustomPrompt(val);
+    setOutOfChapterWarning(null);
+    if (promptStorageKey && typeof window !== 'undefined') {
+      if (val.trim()) {
+        localStorage.setItem(promptStorageKey, val);
+      } else {
+        localStorage.removeItem(promptStorageKey);
+      }
+    }
+  };
 
-  const toggleTopic = (id) => {
-    setTopicNotFoundInfo(null);
-    setSelectedTopicIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+  // Jump Original Textbook PDF Viewer to a specific page
+  const handleJumpToPdfPage = (pageNum) => {
+    const p = Number(pageNum);
+    if (!Number.isFinite(p) || p < 1) return;
+    setShowPdfReader(true);
+    setPdfJumpTarget({ page: p, nonce: Date.now() });
+    setTimeout(() => {
+      pdfSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 80);
+  };
+
+  // Toggle practice topic selection
+  const togglePracticeTopic = (topicName) => {
+    setSelectedPracticeTopics((prev) =>
+      prev.includes(topicName)
+        ? prev.filter((t) => t !== topicName)
+        : [...prev, topicName],
     );
   };
 
-  const selectAllTopics = () => {
-    setTopicNotFoundInfo(null);
-    setSelectedTopicIds(topics.map((t) => t.id));
+  // Toggle General Assessment Selected Topics (max 10)
+  const toggleAssessmentTopic = (topicName) => {
+    setAssessmentSelectedTopics((prev) => {
+      if (prev.includes(topicName)) {
+        return prev.filter((t) => t !== topicName);
+      }
+      if (prev.length >= 10) return prev;
+      return [...prev, topicName];
+    });
   };
 
-  const clearTopicSelection = () => {
-    setSelectedTopicIds([]);
-  };
+  // ===== CLICK "Generate Classic AI Quiz" (GATED BY GENERAL ASSESSMENT!) =====
+  const handleGeneratePersonalizedQuiz = async (overridePrompt = null) => {
+    if (!selectedBookId || !selectedChapterId) return;
+    setPageError('');
+    setOutOfChapterWarning(null);
 
-  const handleJumpToPdfPage = (pageNum) => {
-    setShowPdfViewer(true);
-    setJumpToPage({ page: Number(pageNum), ts: Date.now() });
-  };
+    const promptToUse =
+      overridePrompt !== null ? String(overridePrompt) : customPrompt;
 
-  // Dynamic prompt suggestions strictly using real extracted chapter topics
-  const promptSuggestions = useMemo(() => {
-    if (!chapterDetail?.chapter || topics.length === 0) return [];
-    const chNum = chapterDetail.chapter.number;
-    const list = [];
-    if (topics[0]) {
-      list.push(`Generate a quiz from ${topics[0].topicName}.`);
+    // Persist immediately in browser too
+    if (promptStorageKey && typeof window !== 'undefined' && promptToUse.trim()) {
+      localStorage.setItem(promptStorageKey, promptToUse.trim());
     }
-    if (topics[0] && topics[1]) {
-      list.push(
-        `Generate a quiz from ${topics[0].topicName} and ${topics[1].topicName}.`,
+
+    // STEP 4 & 5: If General Assessment NOT completed yet -> Save prompt, show alert, redirect to General AI Assessment!
+    if (!assessmentCompleted) {
+      setGeneratingPersonalized(true);
+      try {
+        await apiFetch('/textbook-quiz/assessment/save-prompt', {
+          method: 'POST',
+          body: JSON.stringify({
+            bookId: selectedBookId,
+            chapterId: selectedChapterId,
+            customPrompt: promptToUse.trim(),
+            selectedTopics: selectedPracticeTopics,
+          }),
+        });
+      } catch {
+        // localStorage already saved prompt as fallback
+      } finally {
+        setGeneratingPersonalized(false);
+      }
+
+      setGateAlertMessage(
+        'Before starting your personalized quiz, please complete your General Assessment. This will help PaperPilot AI understand your knowledge, identify your strong and weak topics, and prepare a personalized learning plan for you.',
       );
-    }
-    if (topics[1]) {
-      list.push(`Give me numerical and formula questions from ${topics[1].topicName}.`);
-    }
-    list.push(`Generate a quiz from all topics in Chapter ${chNum}.`);
-    list.push(`Test my understanding of the exercises in Chapter ${chNum}.`);
-    return list.slice(0, 4);
-  }, [chapterDetail, topics]);
-
-  // 4. Generate Textbook-Grounded Classic AI Quiz
-  const handleGenerateQuiz = async (overrideOpts = null) => {
-    if (!selectedBookId || !selectedChapterId) {
-      setErrorMsg('Please select an uploaded textbook and chapter first.');
+      setActiveStage('ASSESSMENT');
+      setTimeout(() => {
+        assessmentSectionRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      }, 100);
       return;
     }
 
-    const useTopicIds = overrideOpts?.selectedTopicIds ?? selectedTopicIds;
-    const usePrompt = overrideOpts?.customPrompt ?? customPrompt;
-    const useDifficulty = overrideOpts?.difficulty ?? difficulty;
-    const useCount = overrideOpts?.questionCount ?? questionCount;
-
-    setGenerating(true);
-    setErrorMsg('');
-    setTopicNotFoundInfo(null);
-
+    // General Assessment IS completed -> Generate Personalized Practice Quiz (AI auto-calibrates difficulty!)
+    setGeneratingPersonalized(true);
+    setPersonalizedResult(null);
+    setShowPersonalizedReview(false);
     try {
-      const res = await apiFetch('/textbook-quiz/generate', {
+      const res = await apiFetch('/textbook-quiz/personalized/generate', {
         method: 'POST',
         body: JSON.stringify({
           bookId: selectedBookId,
           chapterId: selectedChapterId,
-          selectedTopicIds: useTopicIds,
-          selectAllTopics:
-            useTopicIds.length === topics.length && topics.length > 0,
-          customPrompt: usePrompt,
-          difficulty: useDifficulty,
-          questionCount: useCount,
+          selectedTopics: selectedPracticeTopics,
+          customPrompt: promptToUse.trim(),
+          questionCount,
         }),
       });
 
-      if (res.topicNotFound) {
-        setTopicNotFoundInfo({
-          message: res.message,
-          suggestedTopics: res.suggestedTopics || [],
+      if (res?.requiresGeneralAssessment) {
+        setAssessmentCompleted(false);
+        setGateAlertMessage(
+          res.message ||
+            'Before starting your personalized quiz, please complete your General Assessment. This will help PaperPilot AI understand your knowledge, identify your strong and weak topics, and prepare a personalized learning plan for you.',
+        );
+        setActiveStage('ASSESSMENT');
+        setTimeout(() => {
+          assessmentSectionRef.current?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        }, 100);
+        return;
+      }
+
+      if (res?.outOfChapter) {
+        setOutOfChapterWarning({
+          message:
+            res.message ||
+            'Requested topic was not found in this chapter.',
+          suggestedTopics: Array.isArray(res.suggestedTopics)
+            ? res.suggestedTopics
+            : [],
         });
         return;
       }
 
-      if (res.insufficientMaterial || !res.ok || !res.quiz) {
-        setErrorMsg(
-          res.message || 'Not enough textbook content found for this request.',
+      if (!Array.isArray(res?.questions) || res.questions.length === 0) {
+        throw new Error(
+          'No questions could be generated from this chapter. Please try again.',
         );
-        return;
       }
 
-      setActiveQuiz(res.quiz);
-      setCurrentQIndex(0);
+      setActiveQuiz({
+        mode: 'PERSONALIZED_PRACTICE',
+        assessmentId: res.assessmentId,
+        quizSessionId: res.quizSessionId,
+        personalizationNote: res.personalizationNote || '',
+        autoDifficultyStrategy: res.autoDifficultyStrategy || '',
+        questions: res.questions,
+      });
+      setCurrentQuestionIdx(0);
       setAnswers({});
       setElapsedSeconds(0);
-      setQuizResult(null);
-      setShowReviewAnswers(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setErrorMsg(err.message || 'Failed to generate textbook quiz.');
+      setPageError(
+        err?.message || 'Failed to generate personalized practice quiz.',
+      );
     } finally {
-      setGenerating(false);
+      setGeneratingPersonalized(false);
     }
   };
 
-  // 5. Submit Quiz for Backend Scoring & Performance Analysis
-  const handleSubmitQuiz = async () => {
-    if (!activeQuiz) return;
-    setSubmitting(true);
-    setErrorMsg('');
-
+  // ===== START GENERAL AI ASSESSMENT (10 / 15 / 30 MCQs) =====
+  const handleStartGeneralAssessment = async () => {
+    if (!selectedBookId || !selectedChapterId) return;
+    setPageError('');
+    setGeneratingAssessment(true);
     try {
-      const res = await apiFetch('/textbook-quiz/submit', {
+      const res = await apiFetch('/textbook-quiz/assessment/generate', {
         method: 'POST',
         body: JSON.stringify({
-          bookId: activeQuiz.bookId,
-          chapterId: activeQuiz.chapterId,
-          className: activeQuiz.className,
-          subject: activeQuiz.subject,
-          chapterNumber: activeQuiz.chapterNumber,
-          chapter: activeQuiz.chapter,
-          customPrompt: activeQuiz.customPrompt,
-          difficulty: activeQuiz.difficulty,
-          questions: activeQuiz.questions,
-          answers,
-          timeTakenSeconds: elapsedSeconds,
+          bookId: selectedBookId,
+          chapterId: selectedChapterId,
+          coverageType,
+          selectedTopics:
+            coverageType === 'SELECTED_TOPICS' ? assessmentSelectedTopics : [],
+          savedCustomPrompt: customPrompt.trim(),
+          savedSelectedTopics: selectedPracticeTopics,
         }),
       });
 
-      setQuizResult(res.result);
-      // Refresh quiz history silently
-      const histRes = await apiFetch('/textbook-quiz/history').catch(() => null);
-      if (histRes?.attempts) setHistory(histRes.attempts);
+      if (!Array.isArray(res?.questions) || res.questions.length === 0) {
+        throw new Error('Could not generate General Assessment questions.');
+      }
+
+      setGateAlertMessage('');
+      setActiveQuiz({
+        mode: 'GENERAL_ASSESSMENT',
+        assessmentId: res.assessmentId,
+        coverageType: res.coverageType,
+        coveredTopics: res.coveredTopics || [],
+        questions: res.questions,
+      });
+      setCurrentQuestionIdx(0);
+      setAnswers({});
+      setElapsedSeconds(0);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setErrorMsg(err.message || 'Failed to submit quiz.');
+      setPageError(err?.message || 'Failed to generate General Assessment.');
     } finally {
-      setSubmitting(false);
+      setGeneratingAssessment(false);
     }
   };
 
-  const handleRetakeSameQuiz = () => {
+  // ===== SUBMIT ACTIVE QUIZ (GENERAL ASSESSMENT OR PERSONALIZED PRACTICE) =====
+  const handleSubmitActiveQuiz = async () => {
     if (!activeQuiz) return;
-    setAnswers({});
-    setCurrentQIndex(0);
-    setElapsedSeconds(0);
-    setQuizResult(null);
-    setShowReviewAnswers(false);
-  };
+    setSubmittingQuiz(true);
+    setPageError('');
 
-  const handlePracticeWeakTopicsAgain = () => {
-    if (!quizResult) return;
-    const weakNames = [
-      ...(quizResult.weakTopics || []),
-      ...(quizResult.needsImprovementTopics || []),
-    ];
-    const matchedIds = topics
-      .filter((t) =>
-        weakNames.some(
-          (w) => w.toLowerCase() === t.topicName.toLowerCase(),
-        ),
-      )
-      .map((t) => t.id);
+    try {
+      if (activeQuiz.mode === 'GENERAL_ASSESSMENT') {
+        const res = await apiFetch('/textbook-quiz/assessment/submit', {
+          method: 'POST',
+          body: JSON.stringify({
+            assessmentId: activeQuiz.assessmentId,
+            answers,
+            timeTakenSeconds: elapsedSeconds,
+          }),
+        });
 
-    const promptText =
-      weakNames.length > 0
-        ? `Generate a fresh practice quiz focusing on: ${weakNames.join(', ')}`
-        : customPrompt;
+        setAssessmentCompleted(true);
+        setAssessmentVersionChanged(false);
+        setAssessmentProfile(res.assessment || null);
+        setLatestGeneralReview(
+          Array.isArray(res.questionReview) ? res.questionReview : null,
+        );
+        setActiveQuiz(null);
+        setActiveStage('ANALYSIS');
+        fetchRecentHistory();
 
-    setSelectedTopicIds(matchedIds);
-    setCustomPrompt(promptText);
-    setActiveQuiz(null);
-    setQuizResult(null);
-    handleGenerateQuiz({
-      selectedTopicIds: matchedIds,
-      customPrompt: promptText,
-    });
-  };
+        setTimeout(() => {
+          analysisSectionRef.current?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        }, 120);
+      } else {
+        const res = await apiFetch('/textbook-quiz/personalized/submit', {
+          method: 'POST',
+          body: JSON.stringify({
+            assessmentId: activeQuiz.assessmentId,
+            quizSessionId: activeQuiz.quizSessionId,
+            answers,
+            timeTakenSeconds: elapsedSeconds,
+          }),
+        });
 
-  const handleBackToTextbook = (jumpPageNum = null) => {
-    setActiveQuiz(null);
-    setQuizResult(null);
-    setShowReviewAnswers(false);
-    if (jumpPageNum) {
-      setTimeout(() => handleJumpToPdfPage(jumpPageNum), 150);
+        setPersonalizedResult(res);
+        setActiveQuiz(null);
+        setActiveStage('PRACTICE');
+        fetchRecentHistory();
+
+        // Update assessment profile's improvement history in place
+        setAssessmentProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                personalizedAttemptsCount:
+                  (Number(prev.personalizedAttemptsCount) || 0) + 1,
+                improvementHistory:
+                  res.improvementHistory || prev.improvementHistory,
+              }
+            : prev,
+        );
+
+        setTimeout(() => {
+          practiceSectionRef.current?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        }, 120);
+      }
+    } catch (err) {
+      setPageError(err?.message || 'Failed to submit quiz answers.');
+    } finally {
+      setSubmittingQuiz(false);
     }
   };
 
-  const formatTimer = (sec) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
-
-  // ============================================================================
-  // VIEW 1: ACTIVE QUIZ TAKING INTERFACE
-  // ============================================================================
-  if (activeQuiz && !quizResult) {
-    const qs = activeQuiz.questions || [];
-    const currentQ = qs[currentQIndex];
-    const answeredCount = Object.keys(answers).filter(
-      (k) => answers[k] !== null && answers[k] !== undefined,
+  // ===== COMPUTED VALUES FOR ACTIVE QUIZ =====
+  const answeredCount = useMemo(() => {
+    if (!activeQuiz) return 0;
+    return activeQuiz.questions.filter(
+      (q) =>
+        answers[q.questionId] !== undefined && answers[q.questionId] !== null,
     ).length;
-    const unansweredCount = qs.length - answeredCount;
-    const progressPct = Math.round((answeredCount / Math.max(1, qs.length)) * 100);
+  }, [activeQuiz, answers]);
+
+  const expectedGeneralCount =
+    coverageType === 'SELECTED_TOPICS'
+      ? 10
+      : coverageType === 'HALF_CHAPTER'
+        ? 15
+        : 30;
+
+  // Stage status helper for the 4-stage learning cycle indicator
+  const stages = [
+    {
+      id: 'ASSESSMENT',
+      step: 1,
+      title: 'General Assessment',
+      subtitle: assessmentCompleted
+        ? `Done (${assessmentProfile?.overallScore ?? 0}%)`
+        : 'Required First',
+      done: assessmentCompleted,
+      locked: false,
+      icon: ListChecks,
+    },
+    {
+      id: 'ANALYSIS',
+      step: 2,
+      title: 'AI Performance Analysis',
+      subtitle: assessmentCompleted
+        ? `${assessmentProfile?.weakTopics?.length || 0} Weak • ${assessmentProfile?.strongTopics?.length || 0} Strong`
+        : 'After Assessment',
+      done: assessmentCompleted,
+      locked: !assessmentCompleted,
+      icon: BarChart3,
+    },
+    {
+      id: 'PREPARATION',
+      step: 3,
+      title: 'Personalized Preparation',
+      subtitle: assessmentCompleted
+        ? 'Pages & Lectures Ready'
+        : 'AI Study Plan',
+      done: assessmentCompleted,
+      locked: !assessmentCompleted,
+      icon: Compass,
+    },
+    {
+      id: 'PRACTICE',
+      step: 4,
+      title: 'Custom Practice Quiz',
+      subtitle: assessmentCompleted ? 'Unlocked • AI-Calibrated' : 'Prompt Ready',
+      done: Boolean(assessmentProfile?.personalizedAttemptsCount > 0),
+      locked: false,
+      icon: Sparkles,
+    },
+  ];
+
+  // =========================================================================
+  // RENDER: ACTIVE QUIZ RUNNER (GENERAL ASSESSMENT OR PERSONALIZED PRACTICE)
+  // =========================================================================
+  if (activeQuiz) {
+    const q = activeQuiz.questions[currentQuestionIdx];
+    const total = activeQuiz.questions.length;
+    const isGeneral = activeQuiz.mode === 'GENERAL_ASSESSMENT';
+    const selectedOption = answers[q?.questionId];
 
     return (
-      <div className="space-y-5 max-w-4xl mx-auto">
-        {/* Quiz Top Status Header */}
-        <Card className="p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex flex-wrap items-center gap-2 mb-1">
-                <Badge variant="primary">Classic AI Quiz</Badge>
-                <Badge variant="neutral">
-                  {activeQuiz.className} • {activeQuiz.subject}
-                </Badge>
-                <Badge
-                  variant={
-                    activeQuiz.difficulty === 'Hard'
-                      ? 'danger'
-                      : activeQuiz.difficulty === 'Easy'
-                      ? 'success'
-                      : 'warning'
-                  }
-                >
-                  {activeQuiz.difficulty}
-                </Badge>
-              </div>
-              <h1 className="text-lg font-bold text-slate-900">
-                Chapter {activeQuiz.chapterNumber}: {activeQuiz.chapter}
-              </h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Grounded in uploaded textbook: {activeQuiz.bookTitle}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-indigo-600" />
-                {formatTimer(elapsedSeconds)}
-              </div>
-              <button
-                type="button"
-                onClick={() => handleBackToTextbook()}
-                className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+      <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
+        {/* Quiz Runner Header */}
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
+                  isGeneral
+                    ? 'bg-indigo-100 text-indigo-700'
+                    : 'bg-violet-100 text-violet-700'
+                }`}
               >
-                Exit Quiz
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-4 space-y-1.5">
-            <div className="flex justify-between text-xs font-semibold text-slate-600">
-              <span>
-                Answered: {answeredCount} / {qs.length} ({unansweredCount} remaining)
+                {isGeneral
+                  ? `General AI Assessment (${(
+                      activeQuiz.coverageType || ''
+                    ).replace(/_/g, ' ')})`
+                  : 'Personalized Practice Quiz (AI-Calibrated)'}
               </span>
-              <span className="text-indigo-600">{progressPct}%</span>
+              <span className="text-xs text-slate-500 font-medium">
+                {selectedBook?.title} • Chapter {selectedChapter?.number}:{' '}
+                {selectedChapter?.title}
+              </span>
             </div>
-            <ProgressBar value={progressPct} />
+            {activeQuiz.personalizationNote ? (
+              <p className="text-xs text-violet-700 mt-2 bg-violet-50 border border-violet-100 rounded-lg px-3 py-1.5">
+                <strong>AI Personalization:</strong>{' '}
+                {activeQuiz.personalizationNote}
+              </p>
+            ) : null}
           </div>
-        </Card>
 
-        {errorMsg && (
-          <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            {errorMsg}
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">
+              <Clock className="w-4 h-4 text-indigo-600" />
+              {formatTime(elapsedSeconds)}
+            </div>
+            <div className="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 text-sm font-semibold">
+              {answeredCount} / {total} Answered
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveQuiz(null);
+              }}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-medium hover:bg-slate-50"
+            >
+              Exit
+            </button>
           </div>
-        )}
+        </div>
 
-        {/* Question Palette */}
-        <Card className="p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
-            Question Navigation
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {qs.map((q, idx) => {
-              const isAnswered =
-                answers[idx] !== undefined && answers[idx] !== null;
-              const isCurrent = idx === currentQIndex;
-              return (
-                <button
-                  key={q.id || idx}
-                  type="button"
-                  onClick={() => setCurrentQIndex(idx)}
-                  className={`w-9 h-9 rounded-xl text-xs font-bold border transition-all ${
-                    isCurrent
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm scale-105'
-                      : isAnswered
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {idx + 1}
-                </button>
-              );
-            })}
+        {pageError ? (
+          <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 text-sm flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{pageError}</span>
           </div>
-        </Card>
+        ) : null}
 
-        {/* Active Question Card */}
-        {currentQ && (
-          <Card className="p-6 space-y-5">
+        {/* Progress Bar */}
+        <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+          <div
+            className="h-full bg-indigo-600 transition-all duration-300"
+            style={{ width: `${Math.round(((currentQuestionIdx + 1) / total) * 100)}%` }}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+          {/* Question Card */}
+          <div className="lg:col-span-3 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-indigo-600">
-                Question {currentQIndex + 1} of {qs.length}
+              <span className="text-xs font-bold uppercase tracking-wide text-indigo-600">
+                Question {currentQuestionIdx + 1} of {total}
               </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold">
-                  Topic: {currentQ.topic}
-                </span>
-                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-semibold">
-                  Textbook PDF p.{currentQ.sourcePdfPage}
-                </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                {q?.topic ? (
+                  <span className="text-xs font-medium px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
+                    Topic: {q.topic}
+                  </span>
+                ) : null}
+                {q?.cognitiveLevel ? (
+                  <span className="text-xs font-medium px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700">
+                    {q.cognitiveLevel}
+                  </span>
+                ) : null}
+                {q?.sourcePdfPage ? (
+                  <span className="text-xs font-medium px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700">
+                    Textbook PDF p.{q.sourcePdfPage}
+                  </span>
+                ) : null}
               </div>
             </div>
 
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-relaxed">
-              {currentQ.question}
+            <h2 className="text-lg font-semibold text-slate-900 leading-relaxed">
+              {q?.question}
             </h2>
 
             <div className="space-y-3">
-              {(currentQ.options || []).map((opt, optIdx) => {
-                const isSelected = answers[currentQIndex] === optIdx;
-                const letter = ['A', 'B', 'C', 'D'][optIdx] || String(optIdx + 1);
+              {(q?.options || []).map((opt, optIdx) => {
+                const isSelected = selectedOption === optIdx;
+                const letter = String.fromCharCode(65 + optIdx);
                 return (
                   <button
                     key={optIdx}
                     type="button"
                     onClick={() =>
-                      setAnswers((prev) => ({ ...prev, [currentQIndex]: optIdx }))
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [q.questionId]: optIdx,
+                      }))
                     }
-                    className={`w-full text-left p-4 rounded-xl border-2 transition-all flex items-start gap-3 ${
+                    className={`w-full text-left p-4 rounded-xl border-2 transition flex items-start gap-3 ${
                       isSelected
-                        ? 'border-indigo-600 bg-indigo-50/70 shadow-sm'
-                        : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-slate-50'
+                        ? 'border-indigo-600 bg-indigo-50/70 text-slate-900 shadow-sm'
+                        : 'border-slate-200 hover:border-indigo-300 hover:bg-slate-50 text-slate-700'
                     }`}
                   >
                     <span
-                      className={`w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 ${
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
                         isSelected
                           ? 'bg-indigo-600 text-white'
                           : 'bg-slate-100 text-slate-600'
@@ -624,1067 +912,1854 @@ export default function ClassicAiQuizGeneratorPage() {
                     >
                       {letter}
                     </span>
-                    <span className="text-sm font-medium text-slate-800 pt-0.5">
-                      {opt}
-                    </span>
+                    <span className="text-sm font-medium pt-0.5">{opt}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Prev / Next / Submit */}
-            <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            {/* Bottom Controls */}
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
               <button
                 type="button"
-                disabled={currentQIndex === 0}
-                onClick={() => setCurrentQIndex((i) => Math.max(0, i - 1))}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                onClick={() =>
+                  setCurrentQuestionIdx((i) => Math.max(0, i - 1))
+                }
+                disabled={currentQuestionIdx === 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-40"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ArrowLeft className="w-4 h-4" />
                 Previous
               </button>
 
-              <div className="flex items-center gap-2">
-                {currentQIndex < qs.length - 1 ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCurrentQIndex((i) => Math.min(qs.length - 1, i + 1))
-                    }
-                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-                  >
-                    Next Question
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={handleSubmitQuiz}
-                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
-                  >
-                    {submitting ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        Analyzing Performance...
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-4 h-4" />
-                        Submit Quiz ({answeredCount}/{qs.length})
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-          </Card>
-        )}
-      </div>
-    );
-  }
-
-  // ============================================================================
-  // VIEW 2: RESULTS, PERFORMANCE ANALYSIS, RECORDED LECTURES & IMPROVEMENT TRACKER
-  // ============================================================================
-  if (activeQuiz && quizResult) {
-    const {
-      totalQuestions,
-      correctCount,
-      incorrectCount,
-      unansweredCount,
-      obtainedMarks,
-      totalMarks,
-      percentage,
-      topicBreakdown = [],
-      aiFeedback,
-      recommendedLectures = [],
-      previousScore,
-      improvementDelta,
-      evaluatedQuestions = [],
-    } = quizResult;
-
-    return (
-      <div className="space-y-6 max-w-5xl mx-auto">
-        {/* Top Score Summary Banner */}
-        <Card className="p-6 bg-gradient-to-br from-indigo-600 to-violet-700 text-white border-0">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-5">
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-xs font-semibold">
-                <Award className="w-4 h-4" />
-                Quiz Performance Analysis
-              </div>
-              <h1 className="text-2xl font-bold">
-                Chapter {activeQuiz.chapterNumber}: {activeQuiz.chapter}
-              </h1>
-              <p className="text-xs text-indigo-100">
-                {activeQuiz.className} • {activeQuiz.subject} • {activeQuiz.difficulty} Difficulty • {activeQuiz.bookTitle}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-5 bg-white/10 backdrop-blur-sm rounded-2xl p-4 border border-white/15">
-              <div className="text-center">
-                <p className="text-4xl font-extrabold">{percentage}%</p>
-                <p className="text-[11px] text-indigo-100 font-medium">
-                  {obtainedMarks} / {totalMarks} Marks
-                </p>
-              </div>
-              {previousScore !== null && improvementDelta !== null && (
-                <div className="pl-4 border-l border-white/20 space-y-1">
-                  <p className="text-[11px] text-indigo-100">
-                    Previous Score: <strong className="text-white">{previousScore}%</strong>
-                  </p>
-                  <p className="text-xs font-bold flex items-center gap-1">
-                    <TrendingUp className="w-4 h-4" />
-                    {improvementDelta > 0
-                      ? `+${improvementDelta}% Improvement!`
-                      : improvementDelta < 0
-                      ? `${improvementDelta}% vs Previous`
-                      : 'Same as Previous'}
-                  </p>
-                </div>
+              {currentQuestionIdx < total - 1 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCurrentQuestionIdx((i) => Math.min(total - 1, i + 1))
+                  }
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
+                >
+                  Next Question
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSubmitActiveQuiz}
+                  disabled={submittingQuiz}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {submittingQuiz ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Analyzing with PaperPilot AI...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      {isGeneral
+                        ? 'Submit General Assessment'
+                        : 'Submit Personalized Quiz'}
+                    </>
+                  )}
+                </button>
               )}
             </div>
           </div>
 
-          {/* 4 Metric Pills */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5">
-            <div className="p-3 rounded-xl bg-white/10">
-              <p className="text-[11px] text-indigo-100">Total Questions</p>
-              <p className="text-lg font-bold">{totalQuestions}</p>
-            </div>
-            <div className="p-3 rounded-xl bg-emerald-500/25">
-              <p className="text-[11px] text-emerald-100">Correct Answers</p>
-              <p className="text-lg font-bold">{correctCount}</p>
-            </div>
-            <div className="p-3 rounded-xl bg-rose-500/25">
-              <p className="text-[11px] text-rose-100">Incorrect Answers</p>
-              <p className="text-lg font-bold">{incorrectCount}</p>
-            </div>
-            <div className="p-3 rounded-xl bg-amber-500/25">
-              <p className="text-[11px] text-amber-100">Unanswered</p>
-              <p className="text-lg font-bold">{unansweredCount}</p>
-            </div>
-          </div>
-        </Card>
-
-        {/* AI Tutor Feedback */}
-        {aiFeedback && (
-          <Card className="p-5 border-indigo-200 bg-indigo-50/50">
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  AI Educational Feedback
-                </h2>
-                <p className="text-sm text-slate-700 mt-1 leading-relaxed">
-                  {aiFeedback}
-                </p>
-              </div>
-            </div>
-          </Card>
-        )}
-
-        {/* Topic-Wise Performance Breakdown */}
-        <Card className="p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900">
-              Topic-Wise Performance Breakdown
-            </h2>
-            <span className="text-xs text-slate-500">
-              Calculated strictly from your answers
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            {topicBreakdown.map((tb) => {
-              const badgeColor =
-                tb.status === 'Strong'
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : tb.status === 'Needs Improvement'
-                  ? 'bg-amber-50 text-amber-700 border-amber-200'
-                  : 'bg-rose-50 text-rose-700 border-rose-200';
-              const barColor =
-                tb.status === 'Strong'
-                  ? 'bg-emerald-500'
-                  : tb.status === 'Needs Improvement'
-                  ? 'bg-amber-500'
-                  : 'bg-rose-500';
-              return (
-                <div
-                  key={tb.topic}
-                  className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">
-                        {tb.topic}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {tb.correct} correct • {tb.incorrect} incorrect •{' '}
-                        {tb.unanswered} unanswered (out of {tb.total})
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-extrabold text-slate-900">
-                        {tb.accuracy}%
-                      </span>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeColor}`}
-                      >
-                        {tb.status}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${barColor}`}
-                      style={{ width: `${tb.accuracy}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Card>
-
-        {/* Recommended Recorded Lectures (From Existing Admin Panel DB) */}
-        <Card className="p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Question Palette Sidebar */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col justify-between gap-4 h-fit">
             <div>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Play className="w-5 h-5 text-rose-600" />
-                Recommended Recorded Lectures
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Matched directly from Admin Panel recorded lectures for your weak topics in {activeQuiz.className} {activeQuiz.subject}
-              </p>
-            </div>
-            <Link
-              href="/lectures"
-              className="text-xs font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1"
-            >
-              Open Recorded Lectures
-              <ExternalLink className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          {recommendedLectures.length === 0 ? (
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
-              {percentage >= 80
-                ? 'Great score! You have mastered these topics well. You can still browse all lectures in the Recorded Lectures section.'
-                : `No matching recorded lecture has been uploaded yet for ${activeQuiz.className} ${activeQuiz.subject} — ${activeQuiz.chapter} in the Admin Panel.`}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {recommendedLectures.map((lec) => (
-                <div
-                  key={lec.id || lec.youtubeUrl}
-                  className="p-4 rounded-xl border border-slate-200 bg-white hover:border-indigo-300 transition-all flex flex-col justify-between gap-3"
-                >
-                  <div>
-                    <div className="flex items-center gap-2 mb-1.5">
-                      <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-bold">
-                        {lec.linkType === 'complete_playlist'
-                          ? 'Complete Subject Playlist'
-                          : 'Chapter Lecture'}
-                      </span>
-                      {lec.matchedTopic && (
-                        <span className="text-[11px] font-medium text-slate-500 truncate">
-                          Topic: {lec.matchedTopic}
-                        </span>
-                      )}
-                    </div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {lec.title}
-                    </h3>
-                    {lec.chapterName && (
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {lec.chapterName}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                Question Navigator
+              </h3>
+              <div className="grid grid-cols-5 gap-2">
+                {activeQuiz.questions.map((item, idx) => {
+                  const isAnswered =
+                    answers[item.questionId] !== undefined &&
+                    answers[item.questionId] !== null;
+                  const isCurrent = idx === currentQuestionIdx;
+                  return (
                     <button
+                      key={item.questionId}
                       type="button"
-                      onClick={() => setActiveLectureModal(lec)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+                      onClick={() => setCurrentQuestionIdx(idx)}
+                      className={`h-9 rounded-lg text-xs font-bold transition ${
+                        isCurrent
+                          ? 'bg-indigo-600 text-white ring-2 ring-indigo-300'
+                          : isAnswered
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
                     >
-                      <Play className="w-3.5 h-3.5" />
-                      Watch Lecture
+                      {idx + 1}
                     </button>
-                    <Link
-                      href="/lectures"
-                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      All Lectures
-                    </Link>
-                  </div>
-                </div>
-              ))}
+                  );
+                })}
+              </div>
             </div>
-          )}
-        </Card>
 
-        {/* Action Buttons: Practice Again / Fresh Quiz / Retake / Review */}
-        <div className="flex flex-wrap items-center gap-3">
-          {(quizResult.weakTopics?.length > 0 ||
-            quizResult.needsImprovementTopics?.length > 0) && (
             <button
               type="button"
-              onClick={handlePracticeWeakTopicsAgain}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm"
+              onClick={handleSubmitActiveQuiz}
+              disabled={submittingQuiz}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-60"
             >
-              <RefreshCw className="w-4 h-4" />
-              Practice Weak Topics Again (Fresh Quiz)
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setActiveQuiz(null);
-              setQuizResult(null);
-              handleGenerateQuiz();
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
-          >
-            <Sparkles className="w-4 h-4" />
-            Generate New Quiz
-          </button>
-          <button
-            type="button"
-            onClick={handleRetakeSameQuiz}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
-          >
-            <RotateCcw className="w-4 h-4" />
-            Retake Quiz
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowReviewAnswers((v) => !v)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-xs font-semibold text-indigo-700"
-          >
-            <Eye className="w-4 h-4" />
-            {showReviewAnswers ? 'Hide Answer Review' : 'Review Answers'}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleBackToTextbook()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
-          >
-            <BookOpen className="w-4 h-4" />
-            Back to Textbook Chapter
-          </button>
-        </div>
-
-        {/* Detailed Answer Review */}
-        {showReviewAnswers && (
-          <Card className="p-6 space-y-4">
-            <h3 className="text-base font-bold text-slate-900">
-              Answer Review & Original Textbook Page References
-            </h3>
-            <div className="space-y-4">
-              {evaluatedQuestions.map((q, idx) => (
-                <div
-                  key={idx}
-                  className={`p-4 rounded-xl border ${
-                    q.isCorrect
-                      ? 'bg-emerald-50/40 border-emerald-200'
-                      : 'bg-rose-50/40 border-rose-200'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-bold text-slate-700">
-                      Q{idx + 1}. {q.topic}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleBackToTextbook(q.sourcePdfPage)}
-                        className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
-                      >
-                        Read PDF p.{q.sourcePdfPage}
-                      </button>
-                      {q.isCorrect ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
-                          <CheckCircle2 className="w-4 h-4" /> Correct
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-700">
-                          <XCircle className="w-4 h-4" />{' '}
-                          {q.isUnanswered ? 'Unanswered' : 'Incorrect'}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <p className="text-sm font-bold text-slate-900 mb-3">
-                    {q.question}
-                  </p>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
-                    {(q.options || []).map((opt, oi) => {
-                      const isCorrectOpt = oi === Number(q.correctIndex);
-                      const isStudentOpt = oi === q.selectedIndex;
-                      return (
-                        <div
-                          key={oi}
-                          className={`px-3 py-2 rounded-lg text-xs border ${
-                            isCorrectOpt
-                              ? 'bg-emerald-100 border-emerald-400 font-bold text-emerald-900'
-                              : isStudentOpt && !isCorrectOpt
-                              ? 'bg-rose-100 border-rose-400 font-semibold text-rose-900'
-                              : 'bg-white border-slate-200 text-slate-600'
-                          }`}
-                        >
-                          {['A', 'B', 'C', 'D'][oi]}. {opt}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <p className="text-xs text-slate-700 bg-white/80 p-3 rounded-lg border border-slate-200">
-                    <strong>Explanation:</strong> {q.explanation}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </Card>
-        )}
-
-        {/* Embedded Recorded Lecture Player Modal */}
-        <Modal
-          open={Boolean(activeLectureModal)}
-          onClose={() => setActiveLectureModal(null)}
-          title={activeLectureModal?.title || 'Watch Recorded Lecture'}
-        >
-          {activeLectureModal && (
-            <div className="space-y-4">
-              {extractYouTubeEmbedUrl(activeLectureModal.youtubeUrl) ? (
-                <div className="aspect-video w-full rounded-xl overflow-hidden bg-black">
-                  <iframe
-                    src={extractYouTubeEmbedUrl(activeLectureModal.youtubeUrl)}
-                    title={activeLectureModal.title}
-                    className="w-full h-full"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                </div>
+              {submittingQuiz ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Evaluating...
+                </>
               ) : (
-                <div className="p-6 text-center text-xs text-slate-600 bg-slate-50 rounded-xl">
-                  Unable to embed this URL directly. Open it on YouTube below.
-                </div>
+                <>
+                  <CheckCircle2 className="w-4 h-4" />
+                  Finish & Analyze ({answeredCount}/{total})
+                </>
               )}
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-500">
-                  Recommended for: <strong>{activeLectureModal.matchedTopic || activeQuiz.chapter}</strong>
-                </span>
-                <a
-                  href={activeLectureModal.youtubeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
-                >
-                  Open on YouTube
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              </div>
-            </div>
-          )}
-        </Modal>
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
 
-  // ============================================================================
-  // VIEW 3: MAIN CLASSIC AI QUIZ GENERATOR + ORIGINAL TEXTBOOK READER
-  // ============================================================================
+  // =========================================================================
+  // MAIN QUIZ GENERATOR PAGE (EXISTING LAYOUT + 4-STAGE LEARNING CYCLE)
+  // =========================================================================
   return (
-    <div className="space-y-6">
-      {/* Header — Single Classic AI Quiz Generator */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {/* Top Page Header (Preserved PaperPilot AI Styling) */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold mb-1.5">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold border border-indigo-100 mb-2">
             <BookOpen className="w-3.5 h-3.5" />
             Original Textbook RAG Engine
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
             Classic AI Quiz Generator
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Read your actual uploaded textbook chapter page-by-page, pick topics or write a custom prompt, and generate grounded MCQs.
+          <p className="text-sm text-slate-600 mt-1">
+            Read your actual uploaded textbook chapter, complete your General AI
+            Assessment, get a personalized preparation plan, and practice with
+            AI-calibrated quizzes.
           </p>
         </div>
 
         <Link
-          href="/weakness"
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 text-xs font-semibold text-indigo-700 self-start sm:self-auto shadow-sm"
+          href="/dashboard"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-indigo-700 text-sm font-semibold shadow-sm hover:bg-indigo-50 transition"
         >
           <TrendingUp className="w-4 h-4" />
           Performance Analytics
         </Link>
       </div>
 
-      {errorMsg && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{errorMsg}</span>
+      {/* Global Error Alert */}
+      {pageError ? (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3.5 text-sm flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <span>{pageError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPageError('')}
+            className="text-rose-500 hover:text-rose-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
-      )}
+      ) : null}
 
+      {/* Professional Gate Alert (Triggered when Student requests Personalized Quiz before General Assessment) */}
+      {gateAlertMessage ? (
+        <div className="rounded-2xl bg-amber-50 border-2 border-amber-300 p-4 shadow-sm flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-amber-950">
+                General Assessment Required First
+              </h3>
+              <p className="text-sm text-amber-900 leading-relaxed">
+                {gateAlertMessage}
+              </p>
+              {customPrompt.trim() ? (
+                <p className="text-xs font-medium text-amber-800 bg-white/80 border border-amber-200 rounded-lg px-3 py-1.5 inline-block mt-1">
+                  Saved Custom Prompt: &ldquo;{customPrompt.trim()}&rdquo;
+                </p>
+              ) : null}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGateAlertMessage('')}
+            className="text-amber-600 hover:text-amber-900"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : null}
+
+      {/* Main 2-Column Layout (Matching Existing PaperPilot Structure) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* LEFT / MAIN COLUMN (9 cols) */}
         <div className="xl:col-span-9 space-y-6">
-          {/* STEP 1 & 2: Class, Uploaded Subject & Extracted Chapter Selector */}
-          <Card className="p-5 sm:p-6 space-y-5">
-            {catalogLoading ? (
-              <div className="py-8 flex items-center justify-center gap-2 text-sm text-slate-500">
-                <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
-                Loading uploaded textbooks...
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {/* Class Selection */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      1. Select Class
-                    </label>
-                    <select
-                      value={selectedClass}
-                      onChange={(e) => handleSelectClass(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      {classes.map((c) => (
-                        <option key={c.classId} value={c.className}>
-                          {c.className} ({c.subjects.length} uploaded book
-                          {c.subjects.length === 1 ? '' : 's'})
+          {/* 1. Class / Subject / Chapter Selector (Preserved) */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                  1. Select Class
+                </label>
+                <select
+                  value={selectedClass}
+                  onChange={(e) => setSelectedClass(e.target.value)}
+                  disabled={loadingMeta}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  {classes.length === 0 ? (
+                    <option value="">
+                      {loadingMeta ? 'Loading classes...' : 'No uploaded textbooks'}
+                    </option>
+                  ) : (
+                    classes.map((cls) => {
+                      const name = cls.className || cls.name;
+                      const count = cls.bookCount || cls.books?.length || 1;
+                      return (
+                        <option key={name} value={name}>
+                          {name} ({count} uploaded {count === 1 ? 'book' : 'books'})
                         </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Subject Selection (Uploaded Books Only!) */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      2. Uploaded Textbook Subject
-                    </label>
-                    {availableSubjects.length === 0 ? (
-                      <div className="px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50 text-xs font-medium text-amber-800">
-                        No textbook uploaded for {selectedClass} yet.
-                      </div>
-                    ) : (
-                      <select
-                        value={selectedBookId}
-                        onChange={(e) => setSelectedBookId(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      >
-                        {availableSubjects.map((s) => (
-                          <option key={s.bookId} value={s.bookId}>
-                            {s.subjectName} — {s.bookTitle}
-                            {s.isReadyForQuiz ? ' ✓' : ' (Processing Needed)'}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-
-                  {/* Chapter Selection (Real Extracted Chapters) */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      3. Select Textbook Chapter
-                    </label>
-                    {chaptersLoading ? (
-                      <div className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 flex items-center gap-2">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        Loading chapters...
-                      </div>
-                    ) : chapters.length === 0 ? (
-                      <div className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500">
-                        {selectedBookId
-                          ? 'Awaiting Admin AI processing...'
-                          : 'Select an uploaded subject first'}
-                      </div>
-                    ) : (
-                      <select
-                        value={selectedChapterId}
-                        onChange={(e) => setSelectedChapterId(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      >
-                        {chapters.map((ch) => (
-                          <option key={ch.id} value={ch.id}>
-                            Ch {ch.number}: {ch.title} ({ch.totalChapterPages}{' '}
-                            pages)
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                </div>
-
-                {/* Book Not Processed Yet Notice */}
-                {activeBookMeta && !activeBookMeta.isReadyForQuiz && (
-                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-1">
-                      <p className="text-xs font-bold text-amber-900">
-                        Textbook AI Processing Status: {activeBookMeta.processingStatus} ({activeBookMeta.processingProgress || 0}%)
-                      </p>
-                      <p className="text-xs text-amber-800">
-                        {activeBookMeta.processingMessage ||
-                          'Admin needs to run "Process Textbook with AI" in Admin Panel → Books Management so all chapters, page ranges, topics, and embeddings are extracted before quiz generation.'}
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </Card>
-
-          {/* STEP 3: ORIGINAL TEXTBOOK CHAPTER PDF VIEWER */}
-          {chapterDetailLoading ? (
-            <Card className="p-10 flex flex-col items-center justify-center gap-2 text-slate-500">
-              <Loader2 className="w-7 h-7 animate-spin text-indigo-600" />
-              <p className="text-xs font-semibold">
-                Loading chapter pages & extracted topics...
-              </p>
-            </Card>
-          ) : (
-            chapterDetail?.chapter && (
-              <>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between px-1">
-                    <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-indigo-600" />
-                      Original Textbook Chapter Reader
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setShowPdfViewer((v) => !v)}
-                      className="text-xs font-semibold text-indigo-600 hover:underline"
-                    >
-                      {showPdfViewer ? 'Collapse PDF Reader' : 'Expand PDF Reader'}
-                    </button>
-                  </div>
-
-                  {showPdfViewer && (
-                    <ChapterPdfViewer
-                      bookId={chapterDetail.book.id}
-                      bookTitle={chapterDetail.book.title}
-                      chapterNumber={chapterDetail.chapter.number}
-                      chapterTitle={chapterDetail.chapter.title}
-                      startPdfPage={chapterDetail.chapter.startPdfPage}
-                      endPdfPage={chapterDetail.chapter.endPdfPage}
-                      printedStartPage={chapterDetail.chapter.printedStartPage}
-                      printedEndPage={chapterDetail.chapter.printedEndPage}
-                      jumpToPage={jumpToPage}
-                    />
+                      );
+                    })
                   )}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                  2. Uploaded Textbook Subject
+                </label>
+                <select
+                  value={selectedBookId}
+                  onChange={(e) => setSelectedBookId(e.target.value)}
+                  disabled={books.length === 0}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  {books.length === 0 ? (
+                    <option value="">No uploaded books</option>
+                  ) : (
+                    books.map((b) => {
+                      const id = String(b._id || b.id);
+                      const subj =
+                        b.subjectName || b.subject?.name || 'Subject';
+                      return (
+                        <option key={id} value={id}>
+                          {subj} — {b.title}
+                        </option>
+                      );
+                    })
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                  3. Select Textbook Chapter
+                </label>
+                <select
+                  value={selectedChapterId}
+                  onChange={(e) => setSelectedChapterId(e.target.value)}
+                  disabled={loadingChapters || chapters.length === 0}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  {chapters.length === 0 ? (
+                    <option value="">
+                      {loadingChapters ? 'Loading chapters...' : 'No chapters found'}
+                    </option>
+                  ) : (
+                    chapters.map((ch) => {
+                      const id = String(ch._id || ch.id);
+                      const pCount =
+                        ch.totalChapterPages ||
+                        (ch.endPdfPage && ch.startPdfPage
+                          ? ch.endPdfPage - ch.startPdfPage + 1
+                          : '');
+                      return (
+                        <option key={id} value={id}>
+                          Ch {ch.number}: {ch.title}
+                          {pCount ? ` (${pCount} pages)` : ''}
+                        </option>
+                      );
+                    })
+                  )}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. 4-STAGE LEARNING CYCLE PROGRESS INDICATOR */}
+          {selectedChapter ? (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <GraduationCap className="w-4 h-4 text-indigo-600" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Personalized Learning Stage — Chapter {selectedChapter.number}
+                  </span>
+                </div>
+                {assessmentLoading ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Checking assessment status...
+                  </span>
+                ) : assessmentCompleted ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                    <Unlock className="w-3 h-3" />
+                    Personalized Practice Unlocked
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                    <Lock className="w-3 h-3" />
+                    Complete General Assessment First
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {stages.map((st) => {
+                  const Icon = st.icon;
+                  const isActive = activeStage === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      disabled={st.locked}
+                      onClick={() => setActiveStage(st.id)}
+                      className={`text-left p-3 rounded-xl border transition flex items-start gap-2.5 ${
+                        isActive
+                          ? 'border-indigo-600 bg-indigo-50/80 ring-1 ring-indigo-200'
+                          : st.locked
+                            ? 'border-slate-100 bg-slate-50/70 opacity-60 cursor-not-allowed'
+                            : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-xs font-bold ${
+                          st.done
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : isActive
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {st.done ? (
+                          <CheckCircle2 className="w-4 h-4" />
+                        ) : (
+                          <Icon className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          {st.step}. {st.title}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {st.subtitle}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {/* 3. ORIGINAL TEXTBOOK CHAPTER READER (Preserved & Fast-Cached) */}
+          {selectedBook && selectedChapter ? (
+            <div ref={pdfSectionRef} className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                  <FileText className="w-4 h-4 text-indigo-600" />
+                  Original Textbook Chapter Reader
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPdfReader((v) => !v)}
+                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1"
+                >
+                  {showPdfReader ? 'Collapse PDF Reader' : 'Expand PDF Reader'}
+                  {showPdfReader ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {showPdfReader ? (
+                <ChapterPdfViewer
+                  bookId={String(selectedBook._id || selectedBook.id)}
+                  bookTitle={selectedBook.title}
+                  chapterNumber={selectedChapter.number}
+                  chapterTitle={selectedChapter.title}
+                  startPdfPage={Number(selectedChapter.startPdfPage) || 1}
+                  endPdfPage={
+                    Number(selectedChapter.endPdfPage) ||
+                    Number(selectedChapter.startPdfPage) ||
+                    1
+                  }
+                  printedStartPage={selectedChapter.printedStartPage || null}
+                  printedEndPage={selectedChapter.printedEndPage || null}
+                  jumpToPage={pdfJumpTarget}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* =============================================================== */}
+          {/* SECTION A: GENERAL AI ASSESSMENT (MANDATORY FIRST STEP)        */}
+          {/* =============================================================== */}
+          {selectedChapter &&
+          (activeStage === 'ASSESSMENT' || !assessmentCompleted) ? (
+            <div
+              ref={assessmentSectionRef}
+              className="bg-white rounded-2xl border-2 border-indigo-200 shadow-sm p-6 space-y-5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold mb-2">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Step 1 • General AI Assessment
+                  </div>
+                  <h2 className="text-xl font-bold text-slate-900">
+                    General AI Assessment — Chapter {selectedChapter.number}:{' '}
+                    {selectedChapter.title}
+                  </h2>
+                  <p className="text-sm text-slate-600 mt-1">
+                    Choose your assessment coverage below. PaperPilot AI will
+                    evaluate a balanced mix of basic, conceptual, and
+                    application understanding directly from your uploaded
+                    textbook—no manual difficulty setup needed.
+                  </p>
                 </div>
 
-                {/* STEP 4: EXTRACTED CHAPTER TOPICS & SUBTOPICS */}
-                <Card className="p-5 sm:p-6 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                {assessmentCompleted ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Completed ({assessmentProfile?.overallScore ?? 0}%) — Retake Available
+                  </span>
+                ) : null}
+              </div>
+
+              {assessmentVersionChanged ? (
+                <div className="rounded-xl bg-blue-50 border border-blue-200 px-4 py-2.5 text-xs text-blue-800">
+                  Textbook content or page mapping was updated since your last
+                  assessment. You may retake the General Assessment to refresh
+                  your learning profile.
+                </div>
+              ) : null}
+
+              {/* 3 Coverage Options */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Option 1: Selected Topics (10 MCQs) */}
+                <button
+                  type="button"
+                  onClick={() => setCoverageType('SELECTED_TOPICS')}
+                  className={`text-left p-4 rounded-2xl border-2 transition space-y-2 ${
+                    coverageType === 'SELECTED_TOPICS'
+                      ? 'border-indigo-600 bg-indigo-50/70 shadow-sm'
+                      : 'border-slate-200 hover:border-indigo-300 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-indigo-700">
+                      Option 1
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-xs font-bold">
+                      10 MCQs
+                    </span>
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Selected Topics Assessment
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Select up to 10 topics from Chapter {selectedChapter.number}.
+                    AI distributes 10 balanced textbook MCQs across your chosen
+                    topics.
+                  </p>
+                </button>
+
+                {/* Option 2: Half Chapter (15 MCQs) */}
+                <button
+                  type="button"
+                  onClick={() => setCoverageType('HALF_CHAPTER')}
+                  className={`text-left p-4 rounded-2xl border-2 transition space-y-2 ${
+                    coverageType === 'HALF_CHAPTER'
+                      ? 'border-indigo-600 bg-indigo-50/70 shadow-sm'
+                      : 'border-slate-200 hover:border-indigo-300 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-indigo-700">
+                      Option 2
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-xs font-bold">
+                      15 MCQs
+                    </span>
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Half Chapter Assessment
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Automatically covers approximately half of the chapter&apos;s
+                    topics and textbook pages with 15 diagnostic MCQs.
+                  </p>
+                </button>
+
+                {/* Option 3: Full Chapter (30 MCQs) */}
+                <button
+                  type="button"
+                  onClick={() => setCoverageType('FULL_CHAPTER')}
+                  className={`text-left p-4 rounded-2xl border-2 transition space-y-2 ${
+                    coverageType === 'FULL_CHAPTER'
+                      ? 'border-indigo-600 bg-indigo-50/70 shadow-sm'
+                      : 'border-slate-200 hover:border-indigo-300 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-indigo-700">
+                      Option 3 • Recommended
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-xs font-bold">
+                      30 MCQs
+                    </span>
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Full Chapter Assessment
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Includes all topics and subtopics across the complete
+                    chapter with 30 MCQs for a thorough topic-by-topic diagnosis.
+                  </p>
+                </button>
+              </div>
+
+              {/* Topic Picker when Option 1 (Selected Topics) is active */}
+              {coverageType === 'SELECTED_TOPICS' ? (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <div>
-                      <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                        <Layers className="w-4 h-4 text-indigo-600" />
-                        Extracted Chapter Topics ({topics.length})
-                      </h2>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Select one, multiple, or all topics from Chapter{' '}
-                        {chapterDetail.chapter.number} — or jump directly to any topic&apos;s original textbook page.
+                      <h4 className="text-xs font-bold text-slate-800">
+                        Select Topics for General Assessment (Up to 10 topics)
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        Selected: {assessmentSelectedTopics.length} / 10
+                        {chapterTopics.length === 0
+                          ? ' — AI will automatically extract & cover distinct topics from the textbook pages.'
+                          : ''}
                       </p>
                     </div>
-
-                    {topics.length > 0 && (
+                    {chapterTopics.length > 0 ? (
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={selectAllTopics}
-                          className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold"
+                          onClick={() =>
+                            setAssessmentSelectedTopics(
+                              chapterTopics
+                                .slice(0, 10)
+                                .map((t) => t.topicName),
+                            )
+                          }
+                          className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
                         >
-                          Select All Topics
+                          Select Up to 10
                         </button>
-                        {selectedTopicIds.length > 0 && (
+                        {assessmentSelectedTopics.length > 0 ? (
                           <button
                             type="button"
-                            onClick={clearTopicSelection}
-                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold"
+                            onClick={() => setAssessmentSelectedTopics([])}
+                            className="text-xs font-medium text-slate-500 hover:text-slate-700"
                           >
-                            Clear ({selectedTopicIds.length})
+                            Clear
                           </button>
-                        )}
+                        ) : null}
                       </div>
-                    )}
+                    ) : null}
                   </div>
 
-                  {topics.length === 0 ? (
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
-                      Topics have not been extracted for this chapter yet. Complete textbook processing from the Admin Panel.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {topics.map((topic) => {
-                        const isSelected = selectedTopicIds.includes(topic.id);
+                  {chapterTopics.length > 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {chapterTopics.map((t) => {
+                        const checked = assessmentSelectedTopics.includes(
+                          t.topicName,
+                        );
+                        const disabled =
+                          !checked && assessmentSelectedTopics.length >= 10;
                         return (
-                          <div
-                            key={topic.id}
-                            onClick={() => toggleTopic(topic.id)}
-                            className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
-                              isSelected
-                                ? 'border-indigo-600 bg-indigo-50/60 shadow-sm'
-                                : 'border-slate-200 bg-white hover:border-indigo-300'
+                          <label
+                            key={t.id}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer transition ${
+                              checked
+                                ? 'bg-indigo-50 border-indigo-400 text-indigo-900 font-semibold'
+                                : disabled
+                                  ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300'
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-start gap-2.5 min-w-0">
-                                {isSelected ? (
-                                  <CheckSquare className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                                ) : (
-                                  <Square className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                                )}
-                                <div className="min-w-0">
-                                  <p className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
-                                    {topic.topicName}
-                                  </p>
-                                  {topic.subtopics?.length > 0 && (
-                                    <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
-                                      {topic.subtopics.join(' • ')}
-                                    </p>
-                                  )}
-                                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                                    {topic.definitionsCount > 0 && (
-                                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-semibold text-slate-600">
-                                        {topic.definitionsCount} Defs
-                                      </span>
-                                    )}
-                                    {topic.formulasCount > 0 && (
-                                      <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-[10px] font-semibold text-indigo-700">
-                                        {topic.formulasCount} Formulas
-                                      </span>
-                                    )}
-                                    {topic.numericalsCount > 0 && (
-                                      <span className="px-2 py-0.5 rounded-md bg-amber-50 text-[10px] font-semibold text-amber-700">
-                                        {topic.numericalsCount} Numericals
-                                      </span>
-                                    )}
-                                    {topic.exercisesCount > 0 && (
-                                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-[10px] font-semibold text-emerald-700">
-                                        {topic.exercisesCount} Exercises
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleJumpToPdfPage(topic.startPdfPage);
-                                }}
-                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-600 hover:text-white text-[10px] font-bold text-slate-600 shrink-0 transition-colors"
-                                title="Jump to original PDF page"
-                              >
-                                p.{topic.startPdfPage}
-                                {topic.endPdfPage > topic.startPdfPage
-                                  ? `–${topic.endPdfPage}`
-                                  : ''}
-                              </button>
-                            </div>
-                          </div>
+                            <span className="flex items-center gap-2 truncate">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={disabled}
+                                onChange={() =>
+                                  toggleAssessmentTopic(t.topicName)
+                                }
+                                className="rounded text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <span className="truncate">{t.topicName}</span>
+                            </span>
+                            <span className="text-[10px] text-slate-500 shrink-0">
+                              p.{t.startPdfPage}
+                              {t.endPdfPage !== t.startPdfPage
+                                ? `–${t.endPdfPage}`
+                                : ''}
+                            </span>
+                          </label>
                         );
                       })}
                     </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* Action Row */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <p className="text-xs text-slate-500">
+                  Automatic Question Count:{' '}
+                  <strong className="text-slate-800">
+                    {expectedGeneralCount} MCQs
+                  </strong>{' '}
+                  • Balanced Basic, Conceptual &amp; Application Mix
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleStartGeneralAssessment}
+                  disabled={generatingAssessment}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 text-white text-sm font-semibold shadow-sm hover:bg-indigo-700 disabled:opacity-60 transition"
+                >
+                  {generatingAssessment ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Preparing {expectedGeneralCount} Textbook MCQs...
+                    </>
+                  ) : (
+                    <>
+                      <Brain className="w-4 h-4" />
+                      Start General AI Assessment ({expectedGeneralCount} MCQs)
+                    </>
                   )}
-                </Card>
+                </button>
+              </div>
+            </div>
+          ) : null}
 
-                {/* STEP 5: CUSTOM AI PROMPT + DIFFICULTY + QUESTION QUANTITY */}
-                <Card className="p-5 sm:p-6 space-y-5">
-                  <div>
-                    <label className="block text-sm font-bold text-slate-900 mb-1 flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-indigo-600" />
-                      Custom AI Prompt (Practice Any Topic or Multiple Topics)
-                    </label>
-                    <p className="text-xs text-slate-500 mb-2.5">
-                      Type one or more topic names, ask for numericals, formulas, definitions, or chapter exercises. AI retrieves strictly from this chapter&apos;s textbook content.
-                    </p>
-                    <textarea
-                      rows={3}
-                      value={customPrompt}
-                      onChange={(e) => {
-                        setCustomPrompt(e.target.value);
-                        setTopicNotFoundInfo(null);
-                      }}
-                      placeholder={`e.g. "Generate a quiz from ${topics[0]?.topicName || 'the first topic'}" or "Give me numerical questions from Chapter ${chapterDetail.chapter.number}"`}
-                      className="w-full px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
+          {/* =============================================================== */}
+          {/* SECTION B: STAGE 2 — AUTOMATIC AI PERFORMANCE ANALYSIS          */}
+          {/* =============================================================== */}
+          {assessmentCompleted &&
+          assessmentProfile &&
+          (activeStage === 'ANALYSIS' || activeStage === 'PREPARATION') ? (
+            <div
+              ref={analysisSectionRef}
+              className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold mb-2">
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    Step 2 • Automatic AI Performance Analysis
+                  </div>
+                  <h2 className="text-xl font-bold text-slate-900">
+                    General Assessment Result — Chapter{' '}
+                    {assessmentProfile.chapterNumber}:{' '}
+                    {assessmentProfile.chapterTitle}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Coverage:{' '}
+                    {(assessmentProfile.coverageType || '').replace(/_/g, ' ')} •{' '}
+                    {assessmentProfile.totalQuestions} Questions Evaluated
+                  </p>
+                </div>
 
-                    {/* Dynamic Prompt Chips from Real Chapter Topics */}
-                    {promptSuggestions.length > 0 && (
-                      <div className="flex flex-wrap gap-2 mt-2.5">
-                        {promptSuggestions.map((sug) => (
-                          <button
-                            key={sug}
-                            type="button"
-                            onClick={() => {
-                              setCustomPrompt(sug);
-                              setTopicNotFoundInfo(null);
-                            }}
-                            className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-[11px] font-medium text-slate-600 transition-colors"
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveStage('ASSESSMENT')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Retake General Assessment
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveStage('PRACTICE');
+                      setTimeout(() => {
+                        practiceSectionRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }, 80);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
+                  >
+                    Go to Personalized Practice Quiz
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Objective Backend Score Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl bg-indigo-50 border border-indigo-100 p-4">
+                  <div className="text-xs font-semibold text-indigo-700">
+                    Overall Score
+                  </div>
+                  <div className="text-2xl font-extrabold text-indigo-900 mt-1">
+                    {assessmentProfile.overallScore}%
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                  <div className="text-xs font-semibold text-slate-600">
+                    Total Questions
+                  </div>
+                  <div className="text-2xl font-extrabold text-slate-900 mt-1">
+                    {assessmentProfile.totalQuestions}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-emerald-50 border border-emerald-100 p-4">
+                  <div className="text-xs font-semibold text-emerald-700">
+                    Correct Answers
+                  </div>
+                  <div className="text-2xl font-extrabold text-emerald-900 mt-1">
+                    {assessmentProfile.correctAnswers}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-rose-50 border border-rose-100 p-4">
+                  <div className="text-xs font-semibold text-rose-700">
+                    Incorrect / Missed
+                  </div>
+                  <div className="text-2xl font-extrabold text-rose-900 mt-1">
+                    {assessmentProfile.incorrectAnswers}
+                  </div>
+                </div>
+              </div>
+
+              {/* Topic-Wise Analysis */}
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Topic-Wise Performance Breakdown
+                </h3>
+                <div className="space-y-2.5">
+                  {(assessmentProfile.topicWiseScores || []).map((t, idx) => (
+                    <div
+                      key={`${t.topic}_${idx}`}
+                      className="rounded-xl border border-slate-200 p-3.5 bg-slate-50/50 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-slate-900">
+                            {t.topic}
+                          </span>
+                          <span
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${getStatusBadgeClasses(
+                              t.status,
+                            )}`}
                           >
-                            {sug}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Strict Out-of-Chapter Topic Warning */}
-                    {topicNotFoundInfo && (
-                      <div className="mt-3 p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
-                        <p className="text-xs font-bold text-amber-900">
-                          {topicNotFoundInfo.message}
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {(topicNotFoundInfo.suggestedTopics || []).map((st) => (
+                            {t.status}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-slate-800">
+                            {t.percentage}% ({t.correct}/{t.total})
+                          </span>
+                          {Array.isArray(t.sourcePages) &&
+                          t.sourcePages.length > 0 ? (
                             <button
-                              key={st.id}
                               type="button"
-                              onClick={() => {
-                                setSelectedTopicIds([st.id]);
-                                setCustomPrompt(
-                                  `Generate a quiz from ${st.topicName}.`,
-                                );
-                                setTopicNotFoundInfo(null);
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 hover:border-indigo-500 text-xs font-semibold text-slate-800"
+                              onClick={() =>
+                                handleJumpToPdfPage(t.sourcePages[0])
+                              }
+                              className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100"
                             >
-                              {st.topicName} (p.{st.startPdfPage})
+                              Read PDF p.{t.sourcePages[0]}
                             </button>
-                          ))}
+                          ) : null}
                         </div>
                       </div>
+                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${getBarColor(
+                            t.percentage,
+                          )}`}
+                          style={{ width: `${Math.max(4, t.percentage)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Optional Question-by-Question Review */}
+              {latestGeneralReview && latestGeneralReview.length > 0 ? (
+                <div className="border-t border-slate-100 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowGeneralReview((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-800"
+                  >
+                    {showGeneralReview
+                      ? 'Hide Assessment Answer Review'
+                      : `Review All ${latestGeneralReview.length} Assessment Questions & Explanations`}
+                    {showGeneralReview ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
+
+                  {showGeneralReview ? (
+                    <div className="mt-4 space-y-3">
+                      {latestGeneralReview.map((item, idx) => (
+                        <div
+                          key={item.questionId || idx}
+                          className={`rounded-xl border p-4 space-y-2 ${
+                            item.isCorrect
+                              ? 'bg-emerald-50/40 border-emerald-200'
+                              : 'bg-rose-50/40 border-rose-200'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-800">
+                              Q{idx + 1}. {item.topic}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleJumpToPdfPage(item.sourcePdfPage)
+                              }
+                              className="text-[11px] font-semibold text-indigo-600 hover:underline"
+                            >
+                              Read PDF p.{item.sourcePdfPage}
+                            </button>
+                          </div>
+                          <p className="text-sm font-medium text-slate-900">
+                            {item.question}
+                          </p>
+                          <div className="text-xs space-y-1">
+                            <p className="text-slate-700">
+                              <strong>Your Answer:</strong>{' '}
+                              {item.selectedAnswerIndex !== null &&
+                              item.options?.[item.selectedAnswerIndex]
+                                ? item.options[item.selectedAnswerIndex]
+                                : 'Unanswered'}
+                            </p>
+                            <p className="text-emerald-700">
+                              <strong>Correct Answer:</strong>{' '}
+                              {item.options?.[item.correctAnswerIndex]}
+                            </p>
+                            {item.explanation ? (
+                              <p className="text-slate-600 pt-1">
+                                <strong>Textbook Explanation:</strong>{' '}
+                                {item.explanation}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* =============================================================== */}
+          {/* SECTION C: STAGE 3 — AI PERSONALIZED PREPARATION PLAN           */}
+          {/* =============================================================== */}
+          {assessmentCompleted &&
+          assessmentProfile &&
+          (activeStage === 'ANALYSIS' || activeStage === 'PREPARATION') ? (
+            <div
+              ref={preparationSectionRef}
+              className="bg-white rounded-2xl border border-indigo-200 shadow-sm p-6 space-y-6"
+            >
+              <div>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-100 text-violet-700 text-xs font-bold mb-2">
+                  <Compass className="w-3.5 h-3.5" />
+                  Step 3 • AI Personalized Preparation Plan
+                </div>
+                <h2 className="text-xl font-bold text-slate-900">
+                  Your Tailored Study &amp; Revision Roadmap
+                </h2>
+                {assessmentProfile.aiLearningPlan?.overallSummary ? (
+                  <p className="text-sm text-slate-700 mt-2 bg-indigo-50/70 border border-indigo-100 rounded-xl p-4 leading-relaxed">
+                    {assessmentProfile.aiLearningPlan.overallSummary}
+                  </p>
+                ) : null}
+              </div>
+
+              {/* Weak vs Strong Topics Summary */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-4 space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-rose-700">
+                    Priority Weak Topics (Practice First)
+                  </h3>
+                  {(assessmentProfile.weakTopics || []).length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {assessmentProfile.weakTopics.map((t) => (
+                        <span
+                          key={t}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-800 text-xs font-semibold"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-600">
+                      No critical weak topics detected! Great foundation.
+                    </p>
+                  )}
+
+                  {(assessmentProfile.needsImprovementTopics || []).length > 0 ? (
+                    <div className="pt-2 border-t border-rose-100">
+                      <span className="text-[11px] font-bold text-amber-700 block mb-1.5">
+                        Needs Improvement (50–74%):
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {assessmentProfile.needsImprovementTopics.map((t) => (
+                          <span
+                            key={t}
+                            className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium"
+                          >
+                            {t}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                    Strong Topics (Mastered)
+                  </h3>
+                  {(assessmentProfile.strongTopics || []).length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {assessmentProfile.strongTopics.map((t) => (
+                        <span
+                          key={t}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-800 text-xs font-semibold"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-600">
+                      Build strong mastery by reviewing the textbook pages below.
+                    </p>
+                  )}
+                  {assessmentProfile.aiLearningPlan?.strongTopicsSummary ? (
+                    <p className="text-xs text-emerald-900 pt-1">
+                      {assessmentProfile.aiLearningPlan.strongTopicsSummary}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              {/* Recommended Textbook Pages */}
+              {Array.isArray(
+                assessmentProfile.aiLearningPlan?.recommendedTextbookPages,
+              ) &&
+              assessmentProfile.aiLearningPlan.recommendedTextbookPages.length >
+                0 ? (
+                <div className="space-y-2.5">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-indigo-600" />
+                    Recommended Original Textbook Pages
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {assessmentProfile.aiLearningPlan.recommendedTextbookPages.map(
+                      (item, idx) => (
+                        <button
+                          key={`${item.page}_${idx}`}
+                          type="button"
+                          onClick={() => handleJumpToPdfPage(item.page)}
+                          className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/40 transition flex items-start justify-between gap-3"
+                        >
+                          <div className="space-y-1">
+                            <div className="text-xs font-bold text-indigo-700">
+                              PDF Page {item.page} • {item.topic}
+                            </div>
+                            <p className="text-xs text-slate-600">
+                              {item.reason}
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-bold text-indigo-600 shrink-0">
+                            Open →
+                          </span>
+                        </button>
+                      ),
                     )}
                   </div>
+                </div>
+              ) : null}
 
-                  {/* Difficulty Selection */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-2">
-                      Difficulty Level
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      {DIFFICULTY_OPTIONS.map((opt) => {
-                        const active = difficulty === opt.id;
-                        return (
+              {/* Real Recommended Recorded Lectures (Matched ONLY to Weak Topics) */}
+              <div className="space-y-2.5">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Play className="w-4 h-4 text-rose-600" />
+                  Recommended Recorded Lectures (Weak Topics)
+                </h3>
+                {Array.isArray(assessmentProfile.recommendedLectures) &&
+                assessmentProfile.recommendedLectures.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {assessmentProfile.recommendedLectures.map((lec, idx) => (
+                      <div
+                        key={lec.id || idx}
+                        className="rounded-xl border border-slate-200 p-4 bg-slate-50/60 flex flex-col justify-between gap-3"
+                      >
+                        <div>
+                          <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 mb-1.5">
+                            Target Weak Topic: {lec.matchedTopic}
+                          </span>
+                          <h4 className="text-sm font-bold text-slate-900">
+                            {lec.title}
+                          </h4>
+                          {lec.instructor ? (
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {lec.instructor}
+                              {lec.duration ? ` • ${lec.duration}` : ''}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-2">
                           <button
-                            key={opt.id}
                             type="button"
-                            onClick={() => setDifficulty(opt.id)}
-                            className={`p-3.5 rounded-xl border-2 text-left transition-all ${
-                              active
-                                ? 'border-indigo-600 bg-indigo-50/70 shadow-sm'
-                                : 'border-slate-200 bg-white hover:border-indigo-300'
-                            }`}
+                            onClick={() => setActiveLectureModal(lec)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
                           >
-                            <p className="text-sm font-bold text-slate-900">
-                              {opt.label}
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                              {opt.desc}
-                            </p>
+                            <Play className="w-3.5 h-3.5" />
+                            Watch Lecture
                           </button>
-                        );
-                      })}
+                          {lec.playlistUrl || lec.youtubeUrl ? (
+                            <a
+                              href={lec.youtubeUrl || lec.playlistUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-indigo-700"
+                            >
+                              YouTube
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                    {(assessmentProfile.weakTopics || []).length === 0 &&
+                    (assessmentProfile.needsImprovementTopics || []).length === 0
+                      ? 'No remedial lectures needed—you performed strongly across all tested topics!'
+                      : 'No recorded YouTube lectures matching your weak topics are linked in the Admin Panel for this chapter yet. Review the recommended original textbook pages above.'}
+                  </p>
+                )}
+              </div>
+
+              {/* Preparation Suggestions */}
+              {Array.isArray(
+                assessmentProfile.aiLearningPlan?.preparationSuggestions,
+              ) &&
+              assessmentProfile.aiLearningPlan.preparationSuggestions.length >
+                0 ? (
+                <div className="space-y-2">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    AI Preparation Suggestions
+                  </h3>
+                  <ul className="space-y-1.5">
+                    {assessmentProfile.aiLearningPlan.preparationSuggestions.map(
+                      (tip, i) => (
+                        <li
+                          key={i}
+                          className="text-xs text-slate-700 flex items-start gap-2"
+                        >
+                          <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                          <span>{tip}</span>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                </div>
+              ) : null}
+
+              {/* Unlock & Return CTA */}
+              <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-slate-600">
+                  {customPrompt.trim() ? (
+                    <>
+                      Your saved prompt is ready:{' '}
+                      <strong className="text-indigo-700">
+                        &ldquo;{customPrompt.trim()}&rdquo;
+                      </strong>
+                    </>
+                  ) : (
+                    'Your Personalized Practice Quiz section is now unlocked.'
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveStage('PRACTICE');
+                    setTimeout(() => {
+                      practiceSectionRef.current?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    }, 80);
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 shadow-sm"
+                >
+                  <Unlock className="w-4 h-4" />
+                  Return to Personalized Practice Quiz
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {/* =============================================================== */}
+          {/* SECTION D: EXISTING TOPICS + PERSONALIZED PRACTICE QUIZ SECTION */}
+          {/* =============================================================== */}
+          {selectedChapter ? (
+            <div ref={practiceSectionRef} className="space-y-6">
+              {/* Personalized Practice Result Card (After Submitting a Personalized Quiz) */}
+              {personalizedResult ? (
+                <div className="bg-white rounded-2xl border-2 border-emerald-200 shadow-sm p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold mb-2">
+                        <Award className="w-3.5 h-3.5" />
+                        Personalized Practice Quiz Completed
+                      </span>
+                      <h2 className="text-xl font-bold text-slate-900">
+                        New Score: {personalizedResult.percentage}% (
+                        {personalizedResult.correctCount}/
+                        {personalizedResult.totalQuestions})
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-1">
+                        Compared to General Assessment Baseline (
+                        {personalizedResult.baselineScore}%):{' '}
+                        <strong
+                          className={
+                            personalizedResult.deltaFromBaseline >= 0
+                              ? 'text-emerald-700'
+                              : 'text-rose-700'
+                          }
+                        >
+                          {personalizedResult.deltaFromBaseline >= 0
+                            ? `+${personalizedResult.deltaFromBaseline}% Improvement`
+                            : `${personalizedResult.deltaFromBaseline}%`}
+                        </strong>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {personalizedResult.weakTopics?.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const weakPrompt = `Generate a personalized practice quiz focusing on my weak topics: ${personalizedResult.weakTopics.join(', ')}`;
+                            handleCustomPromptChange(weakPrompt);
+                            handleGeneratePersonalizedQuiz(weakPrompt);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                        >
+                          <Target className="w-3.5 h-3.5" />
+                          Practice Weak Topics Again
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setActiveStage('ANALYSIS')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                      >
+                        View AI Learning Plan
+                      </button>
                     </div>
                   </div>
 
-                  {/* Question Quantity + Generate CTA */}
-                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-2 border-t border-slate-100">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-2">
-                        Number of Questions
-                      </label>
-                      <div className="inline-flex flex-wrap gap-2">
-                        {QUESTION_COUNTS.map((cnt) => (
+                  {personalizedResult.aiFeedback ? (
+                    <div className="rounded-xl bg-indigo-50/70 border border-indigo-100 p-4 text-sm text-slate-800 leading-relaxed">
+                      <strong>PaperPilot AI Feedback:</strong>{' '}
+                      {personalizedResult.aiFeedback}
+                    </div>
+                  ) : null}
+
+                  {/* Topic Breakdown */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {(personalizedResult.topicBreakdown || []).map((t, i) => (
+                      <div
+                        key={i}
+                        className="rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {t.topic}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {t.correct}/{t.total} correct
+                          </div>
+                        </div>
+                        <span
+                          className={`text-xs font-bold px-2.5 py-1 rounded-full border ${getStatusBadgeClasses(
+                            t.status,
+                          )}`}
+                        >
+                          {t.percentage}% • {t.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Recommended Lectures for Remaining Weak Topics */}
+                  {Array.isArray(personalizedResult.recommendedLectures) &&
+                  personalizedResult.recommendedLectures.length > 0 ? (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                        Recommended Lectures for Remaining Weak Topics
+                      </h4>
+                      <div className="flex flex-wrap gap-2">
+                        {personalizedResult.recommendedLectures.map((lec, i) => (
                           <button
-                            key={cnt}
+                            key={i}
                             type="button"
-                            onClick={() => setQuestionCount(cnt)}
-                            className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all ${
-                              questionCount === cnt
-                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                                : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
-                            }`}
+                            onClick={() => setActiveLectureModal(lec)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold hover:bg-rose-100"
                           >
-                            {cnt} Questions
+                            <Play className="w-3.5 h-3.5" />
+                            {lec.title} ({lec.matchedTopic})
                           </button>
                         ))}
                       </div>
                     </div>
+                  ) : null}
 
+                  {/* Review Toggle */}
+                  <div>
                     <button
                       type="button"
-                      disabled={
-                        generating ||
-                        !chapterDetail?.book?.isReadyForQuiz ||
-                        topics.length === 0
-                      }
-                      onClick={() => handleGenerateQuiz()}
-                      className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md shadow-indigo-200 disabled:opacity-50 transition-all"
+                      onClick={() => setShowPersonalizedReview((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-800"
                     >
-                      {generating ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          Generating Textbook Quiz...
-                        </>
+                      {showPersonalizedReview
+                        ? 'Hide Answer Review'
+                        : 'Review Questions, Answers & Textbook Pages'}
+                      {showPersonalizedReview ? (
+                        <ChevronUp className="w-4 h-4" />
                       ) : (
-                        <>
-                          <Send className="w-4 h-4" />
-                          Generate Classic AI Quiz
-                        </>
+                        <ChevronDown className="w-4 h-4" />
                       )}
                     </button>
+
+                    {showPersonalizedReview ? (
+                      <div className="mt-3 space-y-3">
+                        {(personalizedResult.questionReview || []).map(
+                          (item, idx) => (
+                            <div
+                              key={item.questionId || idx}
+                              className={`rounded-xl border p-4 space-y-1.5 ${
+                                item.isCorrect
+                                  ? 'bg-emerald-50/40 border-emerald-200'
+                                  : 'bg-rose-50/40 border-rose-200'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-slate-800">
+                                  Q{idx + 1}. {item.topic}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleJumpToPdfPage(item.sourcePdfPage)
+                                  }
+                                  className="text-[11px] font-semibold text-indigo-600 hover:underline"
+                                >
+                                  Read PDF p.{item.sourcePdfPage}
+                                </button>
+                              </div>
+                              <p className="text-sm font-medium text-slate-900">
+                                {item.question}
+                              </p>
+                              <p className="text-xs text-slate-700">
+                                <strong>Your Answer:</strong>{' '}
+                                {item.selectedAnswerIndex !== null
+                                  ? item.options?.[item.selectedAnswerIndex]
+                                  : 'Unanswered'}
+                              </p>
+                              <p className="text-xs text-emerald-700">
+                                <strong>Correct Answer:</strong>{' '}
+                                {item.options?.[item.correctAnswerIndex]}
+                              </p>
+                              {item.explanation ? (
+                                <p className="text-xs text-slate-600">
+                                  <strong>Explanation:</strong>{' '}
+                                  {item.explanation}
+                                </p>
+                              ) : null}
+                            </div>
+                          ),
+                        )}
+                      </div>
+                    ) : null}
                   </div>
-                </Card>
-              </>
-            )
-          )}
+                </div>
+              ) : null}
+
+              {/* Extracted Chapter Topics (Preserved!) */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-indigo-600" />
+                      Extracted Chapter Topics ({chapterTopics.length})
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Select one, multiple, or all topics from Chapter{' '}
+                      {selectedChapter.number} — or jump directly to any
+                      topic&apos;s original textbook page.
+                    </p>
+                  </div>
+
+                  {chapterTopics.length > 0 ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedPracticeTopics(
+                            chapterTopics.map((t) => t.topicName),
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100"
+                      >
+                        Select All Topics
+                      </button>
+                      {selectedPracticeTopics.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPracticeTopics([])}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold hover:bg-slate-200"
+                        >
+                          Clear ({selectedPracticeTopics.length})
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+
+                {chapterTopics.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {chapterTopics.map((t) => {
+                      const isChecked = selectedPracticeTopics.includes(
+                        t.topicName,
+                      );
+                      return (
+                        <div
+                          key={t.id}
+                          onClick={() => togglePracticeTopic(t.topicName)}
+                          className={`p-3.5 rounded-xl border-2 cursor-pointer transition space-y-2 ${
+                            isChecked
+                              ? 'border-indigo-500 bg-indigo-50/50'
+                              : 'border-slate-200 hover:border-indigo-300 bg-white'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => {}}
+                                className="mt-1 rounded text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <span className="text-sm font-bold text-slate-900 leading-snug">
+                                {t.topicName}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleJumpToPdfPage(t.startPdfPage);
+                              }}
+                              className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 hover:bg-indigo-100 shrink-0"
+                            >
+                              p.{t.startPdfPage}
+                              {t.endPdfPage !== t.startPdfPage
+                                ? `–${t.endPdfPage}`
+                                : ''}
+                            </button>
+                          </div>
+                          {t.summary ? (
+                            <p className="text-xs text-slate-500 line-clamp-2">
+                              {t.summary}
+                            </p>
+                          ) : null}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {t.definitionsCount > 0 ? (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                                {t.definitionsCount} Defs
+                              </span>
+                            ) : null}
+                            {t.formulasCount > 0 ? (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                                {t.formulasCount} Formulas
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    Topics for this chapter will be read directly from the
+                    original uploaded textbook pages. You can enter any topic
+                    name freely in the Personalized Practice Quiz box below.
+                  </p>
+                )}
+              </div>
+
+              {/* Personalized Practice Quiz Section (Previously Custom AI Prompt — Difficulty Calibration REMOVED!) */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-indigo-600" />
+                        Personalized Practice Quiz (Custom AI Prompt)
+                      </h2>
+                      {assessmentCompleted ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
+                          <Unlock className="w-3 h-3" />
+                          Unlocked • AI Auto-Calibrated Difficulty
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-bold">
+                          <Lock className="w-3 h-3" />
+                          General Assessment Required First
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Type any topic name(s) from Chapter{' '}
+                      {selectedChapter.number} without numbering. PaperPilot AI
+                      automatically calibrates difficulty from your General
+                      Assessment results, weak topics, and past mistakes.
+                    </p>
+                  </div>
+
+                  {assessmentCompleted ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveStage('ANALYSIS')}
+                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
+                    >
+                      View Assessment Analysis ({assessmentProfile?.overallScore}
+                      %) →
+                    </button>
+                  ) : null}
+                </div>
+
+                {/* Personalization Status Strip (Replaces Removed Difficulty Calibration Controls) */}
+                {assessmentCompleted && assessmentProfile ? (
+                  <div className="rounded-xl bg-indigo-50/70 border border-indigo-100 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-indigo-900">
+                        AI Auto-Difficulty Active (Based on Your{' '}
+                        {assessmentProfile.overallScore}% General Assessment)
+                      </div>
+                      <div className="text-indigo-700">
+                        {assessmentProfile.weakTopics?.length > 0
+                          ? `Prioritizing weak topics (${assessmentProfile.weakTopics
+                              .slice(0, 3)
+                              .join(', ')}) from foundational concepts upward.`
+                          : 'Focusing on challenging conceptual and application questions across your requested topics.'}
+                      </div>
+                    </div>
+                    {assessmentProfile.strongTopics?.length > 0 ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-800 font-semibold">
+                        Avoiding basic repeats on {assessmentProfile.strongTopics.length}{' '}
+                        strong {assessmentProfile.strongTopics.length === 1 ? 'topic' : 'topics'}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {/* Custom Prompt Input (Saved & Restored Automatically!) */}
+                <div className="space-y-2.5">
+                  <textarea
+                    rows={3}
+                    value={customPrompt}
+                    onChange={(e) => handleCustomPromptChange(e.target.value)}
+                    placeholder={`e.g. "Give me a quiz from ${
+                      chapterTopics[0]?.topicName || selectedChapter.title
+                    }" or "Test me on definitions, formulas and numericals from Chapter ${
+                      selectedChapter.number
+                    }"`}
+                    className="w-full rounded-xl border border-slate-200 p-3.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+
+                  {/* Quick Prompt Chips */}
+                  <div className="flex flex-wrap gap-2">
+                    {assessmentCompleted &&
+                    assessmentProfile?.weakTopics?.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCustomPromptChange(
+                            `Generate a personalized practice quiz from my weak topics: ${assessmentProfile.weakTopics.join(', ')}`,
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold hover:bg-rose-100"
+                      >
+                        Practice my weak topics ({assessmentProfile.weakTopics.length})
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCustomPromptChange(
+                          `Generate a quiz from ${
+                            chapterTopics[0]?.topicName || selectedChapter.title
+                          }.`,
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 text-xs font-medium hover:bg-slate-200"
+                    >
+                      Generate a quiz from{' '}
+                      {chapterTopics[0]?.topicName || selectedChapter.title}.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCustomPromptChange(
+                          `Generate a quiz from all topics in Chapter ${selectedChapter.number}.`,
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 text-xs font-medium hover:bg-slate-200"
+                    >
+                      Generate a quiz from all topics in Chapter{' '}
+                      {selectedChapter.number}.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCustomPromptChange(
+                          `Test my understanding of the exercises in Chapter ${selectedChapter.number}.`,
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 text-xs font-medium hover:bg-slate-200"
+                    >
+                      Test my understanding of the exercises in Chapter{' '}
+                      {selectedChapter.number}.
+                    </button>
+                  </div>
+                </div>
+
+                {/* Out-of-Chapter Guardrail Suggestion Box */}
+                {outOfChapterWarning ? (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-2">
+                    <div className="text-xs font-bold text-amber-900">
+                      {outOfChapterWarning.message}
+                    </div>
+                    {outOfChapterWarning.suggestedTopics?.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {outOfChapterWarning.suggestedTopics.map((topic) => (
+                          <button
+                            key={topic}
+                            type="button"
+                            onClick={() => {
+                              handleCustomPromptChange(
+                                `Generate a quiz from ${topic}`,
+                              );
+                              setOutOfChapterWarning(null);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                          >
+                            Try: {topic}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {/* Number of Questions + Generate Button (ZERO Difficulty Level Buttons!) */}
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-bold text-slate-600">
+                      Number of Questions
+                    </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {[5, 10, 15, 20].map((num) => (
+                        <button
+                          key={num}
+                          type="button"
+                          onClick={() => setQuestionCount(num)}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                            questionCount === num
+                              ? 'bg-indigo-600 text-white shadow-sm'
+                              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {num} Questions
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleGeneratePersonalizedQuiz()}
+                    disabled={generatingPersonalized}
+                    className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-indigo-600 text-white text-sm font-bold shadow-md shadow-indigo-200 hover:bg-indigo-700 disabled:opacity-60 transition"
+                  >
+                    {generatingPersonalized ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Generating Personalized Quiz...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-4 h-4" />
+                        Generate Classic AI Quiz
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
 
-        {/* RIGHT SIDEBAR: RECENT QUIZ HISTORY & IMPROVEMENT */}
-        <div className="xl:col-span-3 space-y-4">
-          <Card className="p-5 space-y-3.5">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-                <Award className="w-4 h-4 text-indigo-600" />
-                Recent Quiz History ({history.length})
-              </h3>
-            </div>
+        {/* RIGHT SIDEBAR COLUMN (3 cols) */}
+        <div className="xl:col-span-3 space-y-5">
+          {/* Chapter Improvement Tracker */}
+          {assessmentCompleted && assessmentProfile ? (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <TrendingUp className="w-4 h-4 text-emerald-600" />
+                  Chapter Progress
+                </h3>
+                <span className="text-xs font-bold text-indigo-700">
+                  Baseline {assessmentProfile.overallScore}%
+                </span>
+              </div>
 
-            {history.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4 text-center">
-                No quizzes taken yet. Select a chapter and generate your first textbook-grounded quiz!
-              </p>
-            ) : (
-              <div className="space-y-2.5 max-h-[640px] overflow-y-auto pr-1">
-                {history.map((att) => (
-                  <button
-                    key={att.id}
-                    type="button"
-                    onClick={() => setHistoryReviewAttempt(att)}
-                    className="w-full text-left p-3.5 rounded-xl bg-slate-50 hover:bg-indigo-50/60 border border-slate-200 hover:border-indigo-200 transition-all space-y-1.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-xs font-bold text-slate-900 line-clamp-1">
-                        {att.subject} ({att.className})
-                      </p>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${
-                          att.percentage >= 75
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : att.percentage >= 50
-                            ? 'bg-amber-100 text-amber-700'
-                            : 'bg-rose-100 text-rose-700'
-                        }`}
-                      >
-                        {att.percentage}%
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 line-clamp-1">
-                      {att.chapter}
-                    </p>
-                    <div className="flex items-center justify-between text-[10px] text-slate-400">
-                      <span>
-                        {att.difficulty} • {att.correctCount}/{att.totalQuestions}
-                      </span>
-                      {att.improvementDelta !== null &&
-                        att.improvementDelta !== undefined && (
+              <div className="space-y-2">
+                {(assessmentProfile.improvementHistory || [])
+                  .slice(-5)
+                  .reverse()
+                  .map((h, i) => (
+                    <div
+                      key={i}
+                      className="rounded-xl bg-slate-50 border border-slate-100 p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-800 truncate">
+                          {h.type === 'GENERAL_ASSESSMENT'
+                            ? 'General Assessment'
+                            : 'Personalized Practice'}
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {h.date
+                            ? new Date(h.date).toLocaleDateString()
+                            : 'Recent'}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-xs font-bold text-slate-900 block">
+                          {h.score}%
+                        </span>
+                        {h.type === 'PERSONALIZED_PRACTICE' &&
+                        typeof h.deltaFromBaseline === 'number' ? (
                           <span
-                            className={`font-bold ${
-                              att.improvementDelta > 0
+                            className={`text-[10px] font-bold ${
+                              h.deltaFromBaseline >= 0
                                 ? 'text-emerald-600'
-                                : att.improvementDelta < 0
-                                ? 'text-rose-600'
-                                : 'text-slate-500'
+                                : 'text-rose-600'
                             }`}
                           >
-                            {att.improvementDelta > 0
-                              ? `+${att.improvementDelta}%`
-                              : `${att.improvementDelta}%`}
+                            {h.deltaFromBaseline >= 0
+                              ? `+${h.deltaFromBaseline}%`
+                              : `${h.deltaFromBaseline}%`}
                           </span>
-                        )}
+                        ) : null}
+                      </div>
                     </div>
-                  </button>
-                ))}
+                  ))}
               </div>
-            )}
-          </Card>
-        </div>
-      </div>
 
-      {/* Review Previous Attempt Modal */}
-      <Modal
-        open={Boolean(historyReviewAttempt)}
-        onClose={() => setHistoryReviewAttempt(null)}
-        title={
-          historyReviewAttempt
-            ? `${historyReviewAttempt.subject} — ${historyReviewAttempt.chapter} (${historyReviewAttempt.percentage}%)`
-            : 'Previous Quiz Review'
-        }
-      >
-        {historyReviewAttempt && (
-          <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
-            {historyReviewAttempt.aiFeedback && (
-              <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-slate-700">
-                <strong>AI Feedback:</strong> {historyReviewAttempt.aiFeedback}
-              </div>
-            )}
+              {assessmentHistory.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveStage('ASSESSMENT')}
+                  className="w-full py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Retake General Assessment
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
-            {(historyReviewAttempt.topicBreakdown || []).length > 0 && (
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-slate-800">Topic Breakdown</p>
-                {historyReviewAttempt.topicBreakdown.map((tb, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between text-xs p-2.5 rounded-lg bg-slate-50 border border-slate-200"
-                  >
-                    <span className="font-semibold text-slate-800">{tb.topic}</span>
-                    <span className="font-bold text-indigo-700">
-                      {tb.accuracy}% ({tb.correct}/{tb.total})
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+          {/* Recent Quiz History (Preserved!) */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Award className="w-4 h-4 text-indigo-600" />
+              Recent Quiz History ({recentHistory.length})
+            </h3>
 
-            {(historyReviewAttempt.questions || []).length > 0 && (
-              <div className="space-y-3">
-                <p className="text-xs font-bold text-slate-800">
-                  Reviewed Questions
-                </p>
-                {historyReviewAttempt.questions.map((q, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3 rounded-xl border border-slate-200 bg-white space-y-1.5 text-xs"
-                  >
-                    <p className="font-bold text-slate-900">
-                      Q{idx + 1}. {q.question}
-                    </p>
-                    <p className="text-emerald-700 font-semibold">
-                      Correct Answer: {q.correctAnswer || q.options?.[q.correctIndex]}
-                    </p>
-                    {q.explanation && (
-                      <p className="text-slate-600">{q.explanation}</p>
-                    )}
-                  </div>
-                ))}
+            {recentHistory.length === 0 ? (
+              <p className="text-xs text-slate-500 leading-relaxed">
+                No quizzes taken yet. Complete your General Assessment to unlock
+                personalized textbook quizzes!
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {recentHistory.map((item, idx) => {
+                  const pct = Number(item.percentage) || 0;
+                  const delta = item.improvementDelta;
+                  return (
+                    <div
+                      key={item._id || item.id || idx}
+                      className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 truncate">
+                          {item.subject} ({item.className})
+                        </span>
+                        <span
+                          className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                            pct >= 75
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : pct >= 50
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {pct}%
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600 truncate">
+                        {item.chapter || item.topic}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <span>
+                          {item.sourceType === 'GENERAL_ASSESSMENT'
+                            ? 'General Assessment'
+                            : item.sourceType === 'PERSONALIZED_PRACTICE'
+                              ? 'Personalized'
+                              : item.difficulty || 'Quiz'}{' '}
+                          • {item.correctCount}/{item.totalQuestions}
+                        </span>
+                        {typeof delta === 'number' && delta !== 0 ? (
+                          <span
+                            className={`font-bold ${
+                              delta > 0 ? 'text-emerald-600' : 'text-rose-600'
+                            }`}
+                          >
+                            {delta > 0 ? `+${delta}%` : `${delta}%`}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
-        )}
-      </Modal>
+        </div>
+      </div>
+
+      {/* Embedded YouTube Recorded Lecture Modal */}
+      {activeLectureModal ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-rose-600">
+                  Weak Topic Lecture • {activeLectureModal.matchedTopic}
+                </span>
+                <h3 className="text-base font-bold text-slate-900 truncate">
+                  {activeLectureModal.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveLectureModal(null)}
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 bg-black">
+              {getYoutubeEmbedUrl(
+                activeLectureModal.youtubeUrl || activeLectureModal.playlistUrl,
+                activeLectureModal.playlistId,
+              ) ? (
+                <div className="aspect-video w-full">
+                  <iframe
+                    src={getYoutubeEmbedUrl(
+                      activeLectureModal.youtubeUrl ||
+                        activeLectureModal.playlistUrl,
+                      activeLectureModal.playlistId,
+                    )}
+                    title={activeLectureModal.title}
+                    className="w-full h-full rounded-lg"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                  />
+                </div>
+              ) : (
+                <div className="py-12 text-center text-white space-y-3">
+                  <p className="text-sm">
+                    Open this recorded lecture directly on YouTube:
+                  </p>
+                  <a
+                    href={
+                      activeLectureModal.youtubeUrl ||
+                      activeLectureModal.playlistUrl
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold"
+                  >
+                    Open Lecture
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
