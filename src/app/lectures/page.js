@@ -9,6 +9,8 @@ import {
   ListVideo,
   RefreshCw,
   Video,
+  X,
+  FileVideo,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/apiclient';
 import { Card, Badge } from '@/components/ui/uikit';
@@ -39,6 +41,8 @@ export default function StudentRecordedLecturesPage() {
   const [classes, setClasses] = useState([]);
   const [completePlaylists, setCompletePlaylists] = useState([]);
   const [chapterLectures, setChapterLectures] = useState([]);
+  const [uploadedVideos, setUploadedVideos] = useState([]);
+  const [activeVideoPlayer, setActiveVideoPlayer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -52,16 +56,28 @@ export default function StudentRecordedLecturesPage() {
     try {
       const res = await apiFetch('/playlists');
       const clsList = Array.isArray(res?.classes) ? res.classes : [];
+      const allItems = Array.isArray(res?.playlists) ? res.playlists : [];
+
       setClasses(clsList);
       setCompletePlaylists(
-        Array.isArray(res?.completePlaylists) ? res.completePlaylists : []
+        Array.isArray(res?.completePlaylists)
+          ? res.completePlaylists
+          : allItems.filter((i) => i.linkType === 'complete_playlist'),
       );
       setChapterLectures(
-        Array.isArray(res?.chapterLectures) ? res.chapterLectures : []
+        Array.isArray(res?.chapterLectures)
+          ? res.chapterLectures
+          : allItems.filter((i) => i.linkType === 'chapter_wise'),
       );
+      setUploadedVideos(
+        Array.isArray(res?.uploadedVideos)
+          ? res.uploadedVideos
+          : allItems.filter((i) => i.linkType === 'uploaded_video'),
+      );
+
       if (clsList.length > 0) {
         setSelectedClassName((prev) =>
-          clsList.some((c) => c.name === prev) ? prev : clsList[0].name
+          clsList.some((c) => c.name === prev) ? prev : clsList[0].name,
         );
       }
     } catch (err) {
@@ -76,27 +92,33 @@ export default function StudentRecordedLecturesPage() {
   }, [loadLectures]);
 
   const activeClassObj = useMemo(
-    () => classes.find((c) => c.name === selectedClassName) || classes[0] || null,
-    [classes, selectedClassName]
+    () =>
+      classes.find((c) => c.name === selectedClassName) || classes[0] || null,
+    [classes, selectedClassName],
   );
 
   const classSubjects = useMemo(
-    () => (Array.isArray(activeClassObj?.subjects) ? activeClassObj.subjects : []),
-    [activeClassObj]
+    () =>
+      Array.isArray(activeClassObj?.subjects) ? activeClassObj.subjects : [],
+    [activeClassObj],
   );
 
   const activeSubjectObj = useMemo(
     () => classSubjects.find((s) => s.name === selectedSubjectName) || null,
-    [classSubjects, selectedSubjectName]
+    [classSubjects, selectedSubjectName],
   );
 
   const subjectBooks = useMemo(
-    () => (Array.isArray(activeSubjectObj?.books) ? activeSubjectObj.books : []),
-    [activeSubjectObj]
+    () =>
+      Array.isArray(activeSubjectObj?.books) ? activeSubjectObj.books : [],
+    [activeSubjectObj],
   );
 
   const resolvedBookName = useMemo(() => {
-    if (selectedBookName && subjectBooks.some((b) => b.title === selectedBookName)) {
+    if (
+      selectedBookName &&
+      subjectBooks.some((b) => b.title === selectedBookName)
+    ) {
       return selectedBookName;
     }
     return subjectBooks[0]?.title || '';
@@ -107,7 +129,7 @@ export default function StudentRecordedLecturesPage() {
       subjectBooks.find((b) => b.title === resolvedBookName) ||
       subjectBooks[0] ||
       null,
-    [subjectBooks, resolvedBookName]
+    [subjectBooks, resolvedBookName],
   );
 
   // Complete Playlists for selected Class + Subject
@@ -116,7 +138,7 @@ export default function StudentRecordedLecturesPage() {
     const subMatches = completePlaylists.filter(
       (p) =>
         p.className === activeClassObj.name &&
-        p.subjectName.toLowerCase() === activeSubjectObj.name.toLowerCase()
+        p.subjectName.toLowerCase() === activeSubjectObj.name.toLowerCase(),
     );
     if (subjectBooks.length > 1 && resolvedBookName) {
       const exact = subMatches.filter((p) => p.bookName === resolvedBookName);
@@ -131,30 +153,48 @@ export default function StudentRecordedLecturesPage() {
     resolvedBookName,
   ]);
 
-  // Real Chapters of selected Subject + dynamically matched chapter-wise lectures
+  // Combined Chapter-Wise Lectures (Teacher Uploaded Videos + YouTube Chapter Lectures)
   const chapterRows = useMemo(() => {
     if (!activeClassObj || !activeSubjectObj) return [];
 
-    const subjectLectures = chapterLectures.filter(
-      (l) =>
-        l.className === activeClassObj.name &&
-        l.subjectName.toLowerCase() === activeSubjectObj.name.toLowerCase()
+    const combinedChapterItems = [...uploadedVideos, ...chapterLectures].filter(
+      (l) => {
+        if (l.className !== activeClassObj.name) return false;
+        if (l.subjectName.toLowerCase() !== activeSubjectObj.name.toLowerCase())
+          return false;
+        if (
+          activeBookObj?.id &&
+          l.bookId &&
+          String(l.bookId) !== String(activeBookObj.id)
+        ) {
+          return false;
+        }
+        return true;
+      },
     );
+
+    const bookOwnChapters =
+      Array.isArray(activeBookObj?.chapters) &&
+        activeBookObj.chapters.length > 0
+        ? activeBookObj.chapters
+        : [];
 
     const dbChapters = Array.isArray(activeSubjectObj.chapters)
       ? activeSubjectObj.chapters
       : [];
 
     const targetChapters =
-      activeBookObj?.id &&
-      dbChapters.some((ch) => ch.bookId && ch.bookId === activeBookObj.id)
-        ? dbChapters.filter((ch) => ch.bookId === activeBookObj.id)
-        : dbChapters;
+      bookOwnChapters.length > 0
+        ? bookOwnChapters
+        : activeBookObj?.id &&
+          dbChapters.some((ch) => ch.bookId && ch.bookId === activeBookObj.id)
+          ? dbChapters.filter((ch) => ch.bookId === activeBookObj.id)
+          : dbChapters;
 
     const matchedLectureIds = new Set();
 
     const rows = targetChapters.map((ch) => {
-      const lectures = subjectLectures.filter((l) => {
+      const lectures = combinedChapterItems.filter((l) => {
         if (l.chapterId && l.chapterId === ch.id) return true;
         if (
           typeof l.chapterNumber === 'number' &&
@@ -177,12 +217,13 @@ export default function StudentRecordedLecturesPage() {
         key: ch.id,
         number: ch.number,
         title: ch.title,
-        lectures,
+        uploadedVideos: lectures.filter((l) => l.linkType === 'uploaded_video'),
+        youtubeLectures: lectures.filter((l) => l.linkType !== 'uploaded_video'),
       };
     });
 
     const extraGroups = new Map();
-    subjectLectures.forEach((l) => {
+    combinedChapterItems.forEach((l) => {
       if (matchedLectureIds.has(l.id)) return;
       const key = `${l.chapterNumber || 0}-${(l.chapterName || '').toLowerCase()}`;
       if (!extraGroups.has(key)) {
@@ -190,16 +231,27 @@ export default function StudentRecordedLecturesPage() {
           key: `extra-${key}`,
           number: l.chapterNumber || rows.length + extraGroups.size + 1,
           title: l.chapterName || 'Chapter Lecture',
-          lectures: [],
+          uploadedVideos: [],
+          youtubeLectures: [],
         });
       }
-      extraGroups.get(key).lectures.push(l);
+      if (l.linkType === 'uploaded_video') {
+        extraGroups.get(key).uploadedVideos.push(l);
+      } else {
+        extraGroups.get(key).youtubeLectures.push(l);
+      }
     });
 
     return [...rows, ...Array.from(extraGroups.values())].sort(
-      (a, b) => (a.number || 0) - (b.number || 0)
+      (a, b) => (a.number || 0) - (b.number || 0),
     );
-  }, [activeClassObj, activeSubjectObj, activeBookObj, chapterLectures]);
+  }, [
+    activeClassObj,
+    activeSubjectObj,
+    activeBookObj,
+    uploadedVideos,
+    chapterLectures,
+  ]);
 
   const handleSelectSubject = (sub) => {
     setSelectedSubjectName(sub.name);
@@ -220,10 +272,10 @@ export default function StudentRecordedLecturesPage() {
               Recorded Video Lectures
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold">
-              Complete Subject Playlists &amp; Chapter-Wise Lectures
+              Teacher Recorded Videos &amp; Subject Playlists
             </h1>
             <p className="text-xs sm:text-sm text-indigo-100 max-w-2xl">
-              Select your Class and Subject to watch full textbook YouTube playlists or open individual chapter lectures directly on YouTube.
+              Select your Class, Subject, and Textbook to watch teacher-uploaded chapter video lectures directly here or open YouTube playlists.
             </p>
           </div>
           <button
@@ -231,7 +283,9 @@ export default function StudentRecordedLecturesPage() {
             onClick={loadLectures}
             className="self-start inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
             Refresh
           </button>
         </div>
@@ -243,7 +297,7 @@ export default function StudentRecordedLecturesPage() {
         </div>
       )}
 
-      {/* STEP 1: CLASS SELECTOR (CLASS 9 - CLASS 12) */}
+      {/* STEP 1: CLASS SELECTOR */}
       <div className="flex flex-wrap items-center gap-2.5">
         {classes.map((cls) => {
           const active = cls.name === selectedClassName;
@@ -256,11 +310,10 @@ export default function StudentRecordedLecturesPage() {
                 setSelectedSubjectName('');
                 setSelectedBookName('');
               }}
-              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all ${
-                active
+              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all ${active
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
+                }`}
             >
               {cls.name}
             </button>
@@ -294,16 +347,23 @@ export default function StudentRecordedLecturesPage() {
                 const playlistCount = completePlaylists.filter(
                   (p) =>
                     p.className === selectedClassName &&
-                    p.subjectName.toLowerCase() === sub.name.toLowerCase()
+                    p.subjectName.toLowerCase() === sub.name.toLowerCase(),
+                ).length;
+
+                const uploadedCount = uploadedVideos.filter(
+                  (v) =>
+                    v.className === selectedClassName &&
+                    v.subjectName.toLowerCase() === sub.name.toLowerCase(),
                 ).length;
 
                 const chLecCount = chapterLectures.filter(
                   (l) =>
                     l.className === selectedClassName &&
-                    l.subjectName.toLowerCase() === sub.name.toLowerCase()
+                    l.subjectName.toLowerCase() === sub.name.toLowerCase(),
                 ).length;
 
-                const gradient = subjectGradients[idx % subjectGradients.length];
+                const gradient =
+                  subjectGradients[idx % subjectGradients.length];
                 const bookTitle =
                   sub.books?.[0]?.title ||
                   `${selectedClassName} ${sub.name} Textbook`;
@@ -327,7 +387,7 @@ export default function StudentRecordedLecturesPage() {
                         </h3>
                       </div>
                       <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                        <YoutubeIcon className="w-5 h-5 text-white" />
+                        <Video className="w-5 h-5 text-white" />
                       </div>
                     </div>
 
@@ -337,15 +397,21 @@ export default function StudentRecordedLecturesPage() {
                         <span className="truncate">{bookTitle}</span>
                       </p>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {playlistCount > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {uploadedCount > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold">
+                            <FileVideo className="w-3.5 h-3.5" />
+                            {uploadedCount}{' '}
+                            {uploadedCount === 1
+                              ? 'Teacher Video'
+                              : 'Teacher Videos'}
+                          </span>
+                        )}
+
+                        {playlistCount > 0 && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">
                             <ListVideo className="w-3.5 h-3.5" />
                             Complete Playlist
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">
-                            No Full Playlist Yet
                           </span>
                         )}
 
@@ -353,8 +419,8 @@ export default function StudentRecordedLecturesPage() {
                           <PlayCircle className="w-3.5 h-3.5" />
                           {chLecCount}{' '}
                           {chLecCount === 1
-                            ? 'Chapter Lecture'
-                            : 'Chapter Lectures'}
+                            ? 'YouTube Lecture'
+                            : 'YouTube Lectures'}
                         </span>
                       </div>
 
@@ -369,7 +435,7 @@ export default function StudentRecordedLecturesPage() {
           )}
         </div>
       ) : (
-        /* STEP 3 & 4: BOOK + SECTION A (COMPLETE PLAYLIST) + SECTION B (CHAPTER-WISE LECTURES) */
+        /* STEP 3 & 4: BOOK + COMPLETE PLAYLIST + CHAPTER-WISE UPLOADED VIDEOS & YOUTUBE */
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
@@ -389,7 +455,7 @@ export default function StudentRecordedLecturesPage() {
             </Badge>
           </div>
 
-          {/* Available Book Card */}
+          {/* Selected Textbook Card */}
           <Card className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
@@ -397,7 +463,7 @@ export default function StudentRecordedLecturesPage() {
               </div>
               <div>
                 <p className="text-[11px] font-semibold text-slate-500">
-                  Selected Book
+                  Selected Textbook
                 </p>
                 <h2 className="font-extrabold text-base text-slate-900">
                   {resolvedBookName ||
@@ -447,6 +513,11 @@ export default function StudentRecordedLecturesPage() {
                       <h3 className="font-extrabold text-base text-slate-900">
                         {pl.lectureTitle || pl.playlistTitle}
                       </h3>
+                      {pl.description && (
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          {pl.description}
+                        </p>
+                      )}
                       <p className="text-xs text-slate-500">{pl.bookName}</p>
                     </div>
 
@@ -466,16 +537,16 @@ export default function StudentRecordedLecturesPage() {
             </div>
           )}
 
-          {/* SECTION B: CHAPTER-WISE LECTURES */}
+          {/* SECTION B: CHAPTER-WISE RECORDED VIDEOS & LECTURES */}
           <Card className="p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div>
                 <h2 className="font-bold text-base sm:text-lg text-slate-900 flex items-center gap-2">
                   <PlayCircle className="w-5 h-5 text-indigo-600" />
-                  Chapter-Wise Lectures
+                  Chapter-Wise Recorded Lectures
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Click any lecture button below to open it directly on YouTube.
+                  Watch teacher-uploaded lecture videos right inside PaperPilot AI, or open chapter YouTube lectures.
                 </p>
               </div>
               <Badge variant="neutral">
@@ -490,57 +561,167 @@ export default function StudentRecordedLecturesPage() {
                 {activeSubjectObj.name} yet.
               </div>
             ) : (
-              <div className="space-y-3">
-                {chapterRows.map((ch) => (
-                  <div
-                    key={ch.key}
-                    className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-bold text-sm sm:text-base text-slate-900">
-                        Chapter {ch.number}: {ch.title}
-                      </h3>
-                      {ch.lectures.length > 0 && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[11px] font-bold">
-                          {ch.lectures.length}{' '}
-                          {ch.lectures.length === 1 ? 'Lecture' : 'Lectures'}
-                        </span>
+              <div className="space-y-3.5">
+                {chapterRows.map((ch) => {
+                  const totalCount =
+                    ch.uploadedVideos.length + ch.youtubeLectures.length;
+
+                  return (
+                    <div
+                      key={ch.key}
+                      className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-bold text-sm sm:text-base text-slate-900">
+                          Chapter {ch.number}: {ch.title}
+                        </h3>
+                        {totalCount > 0 && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[11px] font-bold">
+                            {totalCount}{' '}
+                            {totalCount === 1 ? 'Lecture' : 'Lectures'}
+                          </span>
+                        )}
+                      </div>
+
+                      {totalCount === 0 ? (
+                        <p className="text-xs text-slate-500 italic">
+                          No recorded lecture available for this chapter yet.
+                        </p>
+                      ) : (
+                        <div className="space-y-3">
+                          {/* Teacher Uploaded Video Lectures */}
+                          {ch.uploadedVideos.length > 0 && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              {ch.uploadedVideos.map((vid) => (
+                                <div
+                                  key={vid.id}
+                                  className="p-4 rounded-xl bg-white border border-emerald-200 shadow-xs flex flex-col justify-between gap-3"
+                                >
+                                  <div className="space-y-1.5">
+                                    <div className="flex items-center gap-2">
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-extrabold uppercase">
+                                        <Video className="w-3 h-3" />
+                                        Teacher Recorded Video
+                                      </span>
+                                    </div>
+                                    <h4 className="font-bold text-sm text-slate-900">
+                                      {vid.topic || vid.lectureTitle}
+                                    </h4>
+                                    {vid.description && (
+                                      <p className="text-xs text-slate-600 leading-relaxed">
+                                        {vid.description}
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setActiveVideoPlayer({
+                                        ...vid,
+                                        displayChapter: `Chapter ${ch.number}: ${ch.title}`,
+                                      })
+                                    }
+                                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+                                  >
+                                    <PlayCircle className="w-4 h-4" />
+                                    Watch Video Lecture
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* YouTube Chapter-Wise Links */}
+                          {ch.youtubeLectures.length > 0 && (
+                            <div className="flex flex-wrap gap-2.5">
+                              {ch.youtubeLectures.map((lec, idx) => (
+                                <a
+                                  key={lec.id}
+                                  href={lec.youtubeUrl || lec.playlistUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-indigo-200 hover:border-rose-500 hover:bg-rose-50/50 text-slate-900 text-xs font-bold transition-colors shadow-xs"
+                                >
+                                  <YoutubeIcon className="w-4 h-4 text-rose-600 shrink-0" />
+                                  <span>
+                                    {lec.topic || lec.lectureTitle
+                                      ? lec.topic || lec.lectureTitle
+                                      : `Watch Lecture ${idx + 1}`}
+                                  </span>
+                                  <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
-
-                    {ch.lectures.length === 0 ? (
-                      <p className="text-xs text-slate-500 italic">
-                        No recorded lecture available for this chapter yet.
-                      </p>
-                    ) : (
-                      <div className="flex flex-wrap gap-2.5">
-                        {ch.lectures.map((lec, idx) => (
-                          <a
-                            key={lec.id}
-                            href={lec.youtubeUrl || lec.playlistUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-indigo-200 hover:border-rose-500 hover:bg-rose-50/50 text-slate-900 text-xs font-bold transition-colors shadow-xs"
-                          >
-                            <YoutubeIcon className="w-4 h-4 text-rose-600 shrink-0" />
-                            <span>
-                              Watch Lecture {idx + 1}
-                              {lec.lectureTitle &&
-                              lec.lectureTitle.toLowerCase() !==
-                                `lecture ${idx + 1}`
-                                ? ` — ${lec.lectureTitle}`
-                                : ''}
-                            </span>
-                            <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          </a>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </Card>
+        </div>
+      )}
+
+      {/* BUILT-IN TEACHER VIDEO PLAYER MODAL */}
+      {activeVideoPlayer && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setActiveVideoPlayer(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-4xl w-full overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-emerald-700">
+                  {activeVideoPlayer.className} •{' '}
+                  {activeVideoPlayer.subjectName} •{' '}
+                  {activeVideoPlayer.displayChapter}
+                </p>
+                <h3 className="font-extrabold text-sm sm:text-base text-slate-900 truncate">
+                  {activeVideoPlayer.topic || activeVideoPlayer.lectureTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveVideoPlayer(null)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="bg-black">
+              <video
+                src={activeVideoPlayer.videoUrl}
+                controls
+                playsInline
+                autoPlay
+                className="w-full max-h-[68vh]"
+              />
+            </div>
+
+            <div className="px-5 py-4 bg-slate-50 space-y-1.5">
+              <p className="text-xs font-bold text-slate-900">
+                Topic:{' '}
+                <span className="font-semibold text-indigo-700">
+                  {activeVideoPlayer.topic || activeVideoPlayer.lectureTitle}
+                </span>
+              </p>
+              {activeVideoPlayer.description && (
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {activeVideoPlayer.description}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-400">
+                Textbook: {activeVideoPlayer.bookName}
+              </p>
+            </div>
+          </div>
         </div>
       )}
     </div>

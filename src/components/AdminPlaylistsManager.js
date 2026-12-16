@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   BookOpen,
   ExternalLink,
@@ -13,9 +13,12 @@ import {
   ListVideo,
   PlayCircle,
   RefreshCw,
-  Tag,
+  Upload,
+  Video,
+  FileVideo,
+  Loader2,
 } from 'lucide-react';
-import { apiFetch } from '@/lib/apiclient';
+import { apiFetch, uploadFileDirectToCloudinary } from '@/lib/apiclient';
 import { Card, Badge } from '@/components/ui/uikit';
 
 function YoutubeIcon({ className = 'w-4 h-4' }) {
@@ -37,22 +40,38 @@ const emptyForm = {
   subjectName: '',
   bookId: '',
   bookName: '',
-  linkType: 'complete_playlist',
+  linkType: 'uploaded_video',
   chapterId: '',
   chapterNumber: '',
   chapterName: '',
   topic: '',
+  description: '',
   lectureTitle: '',
   youtubeUrl: '',
+  videoUrl: '',
+  fileName: '',
+  cloudinaryPublicId: '',
 };
+
+function formatFileSize(bytes) {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export default function AdminPlaylistsManager() {
   const [classes, setClasses] = useState([]);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [selectedVideoFile, setSelectedVideoFile] = useState(null);
+  const [previewVideoItem, setPreviewVideoItem] = useState(null);
   const [notice, setNotice] = useState({ type: '', text: '' });
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const fileInputRef = useRef(null);
 
   const [form, setForm] = useState(emptyForm);
 
@@ -77,8 +96,11 @@ export default function AdminPlaylistsManager() {
 
       setForm((prev) => {
         if (prev.subjectName || clsList.length === 0) return prev;
-        const firstClass = clsList[0];
-        const firstSub = firstClass?.subjects?.[0];
+        const firstClass =
+          clsList.find((c) => c.hasUploadedBooks) || clsList[0];
+        const firstSub =
+          firstClass?.subjects?.find((s) => s.hasUploadedBooks) ||
+          firstClass?.subjects?.[0];
         const firstBook = firstSub?.books?.[0];
         return {
           ...prev,
@@ -128,16 +150,19 @@ export default function AdminPlaylistsManager() {
 
   const selectedBookObj = useMemo(
     () =>
-      formBooks.find((b) => (form.bookId ? b.id === form.bookId : b.title === form.bookName)) ||
+      formBooks.find(
+        (b) =>
+          (form.bookId && b.id === form.bookId) || b.title === form.bookName,
+      ) ||
+      formBooks[0] ||
       null,
     [formBooks, form.bookId, form.bookName],
   );
 
-  // Real synced chapters strictly for the selected uploaded book first!
+  // Automatically display actual synced chapters from the selected textbook
   const formChapters = useMemo(() => {
     if (
-      selectedBookObj &&
-      Array.isArray(selectedBookObj.chapters) &&
+      Array.isArray(selectedBookObj?.chapters) &&
       selectedBookObj.chapters.length > 0
     ) {
       return selectedBookObj.chapters;
@@ -146,29 +171,20 @@ export default function AdminPlaylistsManager() {
       ? selectedSubjectObj.chapters
       : [];
     if (form.bookId) {
-      const bookSpecific = subChapters.filter((ch) => ch.bookId === form.bookId);
+      const bookSpecific = subChapters.filter(
+        (ch) => ch.bookId === form.bookId,
+      );
       if (bookSpecific.length > 0) return bookSpecific;
     }
     return subChapters;
   }, [selectedBookObj, selectedSubjectObj, form.bookId]);
 
-  const selectedChapterObj = useMemo(
-    () => formChapters.find((c) => c.id === form.chapterId) || null,
-    [formChapters, form.chapterId],
-  );
-
-  const chapterTopicSuggestions = useMemo(
-    () =>
-      Array.isArray(selectedChapterObj?.topics)
-        ? selectedChapterObj.topics
-        : [],
-    [selectedChapterObj],
-  );
-
   const filterSubjects = useMemo(() => {
     if (!filterClass) {
       const set = new Set();
-      classes.forEach((c) => (c.subjects || []).forEach((s) => set.add(s.name)));
+      classes.forEach((c) =>
+        (c.subjects || []).forEach((s) => set.add(s.name)),
+      );
       return Array.from(set).sort();
     }
     const cls = classes.find((c) => c.name === filterClass);
@@ -182,7 +198,8 @@ export default function AdminPlaylistsManager() {
       if (filterLinkType && item.linkType !== filterLinkType) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
-        const hay = `${item.className} ${item.subjectName} ${item.bookName} ${item.chapterName || ''} ${item.topic || ''} ${item.lectureTitle || item.playlistTitle || ''} ${item.youtubeUrl || item.playlistUrl || ''}`.toLowerCase();
+        const hay =
+          `${item.className} ${item.subjectName} ${item.bookName} ${item.chapterName || ''} ${item.topic || ''} ${item.description || ''} ${item.lectureTitle || item.playlistTitle || ''} ${item.youtubeUrl || item.videoUrl || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -191,7 +208,8 @@ export default function AdminPlaylistsManager() {
 
   const handleClassChange = (newClassName) => {
     const cls = classes.find((c) => c.name === newClassName);
-    const firstSub = cls?.subjects?.[0];
+    const firstSub =
+      cls?.subjects?.find((s) => s.hasUploadedBooks) || cls?.subjects?.[0];
     const firstBook = firstSub?.books?.[0];
     setForm((prev) => ({
       ...prev,
@@ -202,7 +220,6 @@ export default function AdminPlaylistsManager() {
       chapterId: '',
       chapterNumber: '',
       chapterName: '',
-      topic: '',
     }));
   };
 
@@ -217,7 +234,6 @@ export default function AdminPlaylistsManager() {
       chapterId: '',
       chapterNumber: '',
       chapterName: '',
-      topic: '',
     }));
   };
 
@@ -230,7 +246,6 @@ export default function AdminPlaylistsManager() {
       chapterId: '',
       chapterNumber: '',
       chapterName: '',
-      topic: '',
     }));
   };
 
@@ -241,7 +256,42 @@ export default function AdminPlaylistsManager() {
       chapterId: ch?.id || '',
       chapterNumber: ch ? ch.number : '',
       chapterName: ch ? ch.title : '',
+    }));
+  };
+
+  const handleVideoFileChange = (e) => {
+    const file = e.target.files?.[0] || null;
+    if (!file) {
+      setSelectedVideoFile(null);
+      return;
+    }
+    const maxBytes = 1024 * 1024 * 1024; // 1 GB
+    if (file.size > maxBytes) {
+      setNotice({
+        type: 'error',
+        text: 'Video file size must be 1 GB or smaller.',
+      });
+      e.target.value = '';
+      return;
+    }
+    setSelectedVideoFile(file);
+    setNotice({ type: '', text: '' });
+  };
+
+  const resetFormFields = () => {
+    setSelectedVideoFile(null);
+    setUploadProgress(0);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    setForm((prev) => ({
+      ...prev,
+      id: '',
       topic: '',
+      description: '',
+      lectureTitle: '',
+      youtubeUrl: '',
+      videoUrl: '',
+      fileName: '',
+      cloudinaryPublicId: '',
     }));
   };
 
@@ -254,21 +304,65 @@ export default function AdminPlaylistsManager() {
       return;
     }
 
-    if (form.linkType === 'chapter_wise' && !form.chapterName.trim()) {
+    if (
+      (form.linkType === 'chapter_wise' ||
+        form.linkType === 'uploaded_video') &&
+      !form.chapterName.trim()
+    ) {
       setNotice({
         type: 'error',
-        text: 'Please select a Chapter for Chapter-Wise Lecture.',
+        text: 'Please select a Chapter from the textbook.',
       });
       return;
     }
 
-    if (!form.youtubeUrl.trim()) {
+    if (form.linkType === 'uploaded_video') {
+      if (!selectedVideoFile && !form.videoUrl.trim()) {
+        setNotice({
+          type: 'error',
+          text: 'Please choose a lecture video file to upload.',
+        });
+        return;
+      }
+      if (!form.topic.trim()) {
+        setNotice({
+          type: 'error',
+          text: 'Please enter the Topic manually for this lecture video.',
+        });
+        return;
+      }
+    } else if (!form.youtubeUrl.trim()) {
       setNotice({ type: 'error', text: 'Please paste a valid YouTube URL.' });
       return;
     }
 
     setSaving(true);
+    setUploadProgress(0);
+
     try {
+      let finalVideoUrl = form.videoUrl.trim();
+      let finalFileName = form.fileName.trim();
+      let finalPublicId = form.cloudinaryPublicId.trim();
+
+      if (form.linkType === 'uploaded_video' && selectedVideoFile) {
+        const uploaded = await uploadFileDirectToCloudinary(selectedVideoFile, {
+          folder: 'paperpilot/lectures',
+          resourceType: 'video',
+          onProgress: (pct) => setUploadProgress(pct),
+        });
+        finalVideoUrl = uploaded.url;
+        finalFileName = uploaded.originalFilename || selectedVideoFile.name;
+        finalPublicId = uploaded.publicId || '';
+      }
+
+      const isChapterScoped =
+        form.linkType === 'chapter_wise' || form.linkType === 'uploaded_video';
+
+      const finalTitle =
+        form.linkType === 'uploaded_video'
+          ? form.topic.trim()
+          : form.lectureTitle.trim() || form.topic.trim();
+
       const payload = {
         className: form.className,
         subjectName: form.subjectName,
@@ -277,18 +371,24 @@ export default function AdminPlaylistsManager() {
           form.bookName ||
           `${form.className} ${form.subjectName} Textbook (Standard)`,
         linkType: form.linkType,
-        chapterId: form.linkType === 'chapter_wise' ? form.chapterId : '',
+        chapterId: isChapterScoped ? form.chapterId : '',
         chapterNumber:
-          form.linkType === 'chapter_wise' && form.chapterNumber !== ''
+          isChapterScoped && form.chapterNumber !== ''
             ? Number(form.chapterNumber)
             : null,
-        chapterName:
-          form.linkType === 'chapter_wise' ? form.chapterName.trim() : '',
-        topic: form.linkType === 'chapter_wise' ? form.topic.trim() : '',
-        lectureTitle: form.lectureTitle.trim(),
-        playlistTitle: form.lectureTitle.trim(),
-        youtubeUrl: form.youtubeUrl.trim(),
-        playlistUrl: form.youtubeUrl.trim(),
+        chapterName: isChapterScoped ? form.chapterName.trim() : '',
+        topic: form.topic.trim(),
+        description: form.description.trim(),
+        lectureTitle: finalTitle,
+        playlistTitle: finalTitle,
+        youtubeUrl:
+          form.linkType === 'uploaded_video' ? '' : form.youtubeUrl.trim(),
+        playlistUrl:
+          form.linkType === 'uploaded_video' ? '' : form.youtubeUrl.trim(),
+        videoUrl: form.linkType === 'uploaded_video' ? finalVideoUrl : '',
+        fileName: form.linkType === 'uploaded_video' ? finalFileName : '',
+        cloudinaryPublicId:
+          form.linkType === 'uploaded_video' ? finalPublicId : '',
       };
 
       if (form.id) {
@@ -298,7 +398,7 @@ export default function AdminPlaylistsManager() {
         });
         setNotice({
           type: 'success',
-          text: res.message || 'Lecture mapping updated successfully!',
+          text: res.message || 'Lecture updated successfully!',
         });
       } else {
         const res = await apiFetch('/playlists/admin', {
@@ -307,29 +407,26 @@ export default function AdminPlaylistsManager() {
         });
         setNotice({
           type: 'success',
-          text: res.message || 'Saved successfully!',
+          text: res.message || 'Lecture saved successfully!',
         });
       }
 
-      setForm((prev) => ({
-        ...prev,
-        id: '',
-        topic: '',
-        lectureTitle: '',
-        youtubeUrl: '',
-      }));
+      resetFormFields();
       await loadData();
     } catch (err) {
       setNotice({
         type: 'error',
-        text: err.message || 'Failed to save YouTube link.',
+        text: err.message || 'Failed to save recorded lecture.',
       });
     } finally {
       setSaving(false);
+      setUploadProgress(0);
     }
   };
 
   const handleEdit = (item) => {
+    setSelectedVideoFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
     setForm({
       id: item.id,
       className: item.className || 'Class 9',
@@ -337,16 +434,24 @@ export default function AdminPlaylistsManager() {
       bookId: item.bookId || '',
       bookName: item.bookName || '',
       linkType:
-        item.linkType === 'chapter_wise' ? 'chapter_wise' : 'complete_playlist',
+        item.linkType === 'uploaded_video'
+          ? 'uploaded_video'
+          : item.linkType === 'chapter_wise'
+            ? 'chapter_wise'
+            : 'complete_playlist',
       chapterId: item.chapterId || '',
       chapterNumber:
         item.chapterNumber !== null && item.chapterNumber !== undefined
           ? item.chapterNumber
           : '',
       chapterName: item.chapterName || '',
-      topic: item.topic || '',
+      topic: item.topic || (item.linkType === 'uploaded_video' ? item.lectureTitle || '' : ''),
+      description: item.description || '',
       lectureTitle: item.lectureTitle || item.playlistTitle || '',
       youtubeUrl: item.youtubeUrl || item.playlistUrl || '',
+      videoUrl: item.videoUrl || '',
+      fileName: item.fileName || '',
+      cloudinaryPublicId: item.cloudinaryPublicId || '',
     });
     setNotice({ type: '', text: '' });
   };
@@ -356,13 +461,7 @@ export default function AdminPlaylistsManager() {
       await apiFetch(`/playlists/admin/${id}`, { method: 'DELETE' });
       setConfirmDeleteId('');
       if (form.id === id) {
-        setForm((prev) => ({
-          ...prev,
-          id: '',
-          topic: '',
-          lectureTitle: '',
-          youtubeUrl: '',
-        }));
+        resetFormFields();
       }
       setNotice({ type: 'success', text: 'Deleted successfully.' });
       await loadData();
@@ -399,33 +498,31 @@ export default function AdminPlaylistsManager() {
       )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* LEFT: ADD / EDIT FORM */}
+        {/* LEFT: ADD / UPLOAD / EDIT FORM */}
         <Card className="p-6 space-y-4 xl:col-span-5">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
-                <YoutubeIcon className="w-5 h-5 text-rose-600" />
+                {form.linkType === 'uploaded_video' ? (
+                  <Video className="w-5 h-5 text-emerald-600" />
+                ) : (
+                  <YoutubeIcon className="w-5 h-5 text-rose-600" />
+                )}
                 {form.id
-                  ? 'Edit & Map Recorded Lecture'
-                  : 'Add Recorded Lecture Link'}
+                  ? 'Edit Recorded Lecture'
+                  : form.linkType === 'uploaded_video'
+                    ? 'Upload Recorded Lecture Video'
+                    : 'Add Recorded Lecture Link'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Map Complete Playlists or Chapter/Topic YouTube lectures directly to uploaded textbooks (Class 9–12).
+                Upload teacher lecture video files directly from your device, or add YouTube playlists and chapter links.
               </p>
             </div>
             {form.id && (
               <button
                 type="button"
-                onClick={() =>
-                  setForm((prev) => ({
-                    ...prev,
-                    id: '',
-                    topic: '',
-                    lectureTitle: '',
-                    youtubeUrl: '',
-                  }))
-                }
-                className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+                onClick={resetFormFields}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-900 shrink-0"
               >
                 Cancel Edit
               </button>
@@ -433,11 +530,142 @@ export default function AdminPlaylistsManager() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
-            {/* 1. Class & 2. Subject */}
+            {/* Lecture Source Mode Selector */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
+                Lecture Source Type *
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({ ...prev, linkType: 'uploaded_video' }))
+                  }
+                  className={`p-2.5 rounded-xl border text-left transition-all ${form.linkType === 'uploaded_video'
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    Upload Video
+                  </div>
+                  <p
+                    className={`text-[10px] mt-0.5 leading-tight ${form.linkType === 'uploaded_video'
+                        ? 'text-emerald-100'
+                        : 'text-slate-500'
+                      }`}
+                  >
+                    Choose file from device
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      linkType: 'complete_playlist',
+                    }))
+                  }
+                  className={`p-2.5 rounded-xl border text-left transition-all ${form.linkType === 'complete_playlist'
+                      ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <ListVideo className="w-3.5 h-3.5 shrink-0" />
+                    Full Playlist
+                  </div>
+                  <p
+                    className={`text-[10px] mt-0.5 leading-tight ${form.linkType === 'complete_playlist'
+                        ? 'text-rose-100'
+                        : 'text-slate-500'
+                      }`}
+                  >
+                    YouTube playlist
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({ ...prev, linkType: 'chapter_wise' }))
+                  }
+                  className={`p-2.5 rounded-xl border text-left transition-all ${form.linkType === 'chapter_wise'
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <PlayCircle className="w-3.5 h-3.5 shrink-0" />
+                    Chapter Link
+                  </div>
+                  <p
+                    className={`text-[10px] mt-0.5 leading-tight ${form.linkType === 'chapter_wise'
+                        ? 'text-indigo-100'
+                        : 'text-slate-500'
+                      }`}
+                  >
+                    YouTube video
+                  </p>
+                </button>
+              </div>
+            </div>
+
+            {/* 1. Choose Video File (when uploading video file) */}
+            {form.linkType === 'uploaded_video' && (
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                <label className="block text-[11px] font-bold text-emerald-900">
+                  1. Choose Video File (MP4, WebM, MOV, MKV — up to 1 GB) *
+                </label>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,video/*"
+                  onChange={handleVideoFileChange}
+                  className="block w-full text-xs text-slate-700 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 cursor-pointer"
+                />
+                {selectedVideoFile ? (
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800 bg-white px-3 py-2 rounded-lg border border-emerald-200">
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      <FileVideo className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="truncate">{selectedVideoFile.name}</span>
+                    </span>
+                    <span className="shrink-0 text-emerald-700">
+                      {formatFileSize(selectedVideoFile.size)}
+                    </span>
+                  </div>
+                ) : form.videoUrl ? (
+                  <div className="text-[11px] text-emerald-800 bg-white px-3 py-2 rounded-lg border border-emerald-200 truncate">
+                    Current video: {form.fileName || form.videoUrl}
+                  </div>
+                ) : null}
+
+                {saving && uploadProgress > 0 && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-emerald-800">
+                      <span>Uploading video lecture...</span>
+                      <span>{uploadProgress}%</span>
+                    </div>
+                    <div className="w-full h-2 bg-emerald-200 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 transition-all duration-200"
+                        style={{ width: `${uploadProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 2. Select Class & 3. Select Subject */}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  1. Select Class *
+                  {form.linkType === 'uploaded_video'
+                    ? '2. Select Class *'
+                    : '1. Select Class *'}
                 </label>
                 <select
                   value={form.className}
@@ -455,7 +683,9 @@ export default function AdminPlaylistsManager() {
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  2. Select Subject *
+                  {form.linkType === 'uploaded_video'
+                    ? '3. Select Subject *'
+                    : '2. Select Subject *'}
                 </label>
                 <select
                   value={form.subjectName}
@@ -473,10 +703,12 @@ export default function AdminPlaylistsManager() {
               </div>
             </div>
 
-            {/* 3. Book */}
+            {/* 4. Select Textbook */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                3. Select Uploaded Textbook *
+                {form.linkType === 'uploaded_video'
+                  ? '4. Select Textbook *'
+                  : '3. Select Uploaded Textbook *'}
               </label>
               <select
                 value={form.bookName}
@@ -494,218 +726,181 @@ export default function AdminPlaylistsManager() {
                   formBooks.map((bk) => (
                     <option key={bk.id || bk.title} value={bk.title}>
                       {bk.title}
+                      {bk.isUploaded ? ' (Uploaded PDF)' : ''}
                     </option>
                   ))
                 )}
               </select>
             </div>
 
-            {/* 4. Link Type */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
-                4. Select Link Type *
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setForm((prev) => ({
-                      ...prev,
-                      linkType: 'complete_playlist',
-                    }))
-                  }
-                  className={`p-3 rounded-xl border text-left transition-all ${form.linkType === 'complete_playlist'
-                      ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <ListVideo className="w-4 h-4 shrink-0" />
-                    Complete Playlist
-                  </div>
-                  <p
-                    className={`text-[10px] mt-0.5 ${form.linkType === 'complete_playlist'
-                        ? 'text-rose-100'
-                        : 'text-slate-500'
-                      }`}
-                  >
-                    Complete subject playlist
-                  </p>
-                </button>
+            {/* 5. Select Chapter (Synced from Selected Textbook) */}
+            {(form.linkType === 'uploaded_video' ||
+              form.linkType === 'chapter_wise') && (
+                <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2">
+                  <label className="block text-[11px] font-bold text-indigo-900">
+                    {form.linkType === 'uploaded_video'
+                      ? '5. Select Chapter *'
+                      : `Select Chapter (${form.className} ${form.subjectName}) *`}
+                  </label>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    setForm((prev) => ({
-                      ...prev,
-                      linkType: 'chapter_wise',
-                    }))
-                  }
-                  className={`p-3 rounded-xl border text-left transition-all ${form.linkType === 'chapter_wise'
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <PlayCircle className="w-4 h-4 shrink-0" />
-                    Chapter-Wise Lecture
-                  </div>
-                  <p
-                    className={`text-[10px] mt-0.5 ${form.linkType === 'chapter_wise'
-                        ? 'text-indigo-100'
-                        : 'text-slate-500'
-                      }`}
-                  >
-                    Individual chapter/topic video
-                  </p>
-                </button>
-              </div>
-            </div>
-
-            {/* Chapter & Topic Mapping (for Chapter-Wise Lecture) */}
-            {form.linkType === 'chapter_wise' && (
-              <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2.5">
-                <label className="block text-[11px] font-bold text-indigo-900">
-                  Select Synced Textbook Chapter ({form.className}{' '}
-                  {form.subjectName}) *
-                </label>
-
-                {formChapters.length > 0 ? (
-                  <select
-                    value={form.chapterId}
-                    onChange={(e) => handleChapterSelect(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-semibold"
-                    required
-                  >
-                    <option value="">-- Choose Synced Chapter --</option>
-                    {formChapters.map((ch) => (
-                      <option key={ch.id} value={ch.id}>
-                        Chapter {ch.number}: {ch.title}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      type="number"
-                      min={1}
-                      value={form.chapterNumber}
-                      onChange={(e) =>
-                        setForm({ ...form, chapterNumber: e.target.value })
-                      }
-                      placeholder="Ch #"
-                      className="px-2.5 py-2 bg-white border border-indigo-200 rounded-xl text-xs"
+                  {formChapters.length > 0 ? (
+                    <select
+                      value={form.chapterId}
+                      onChange={(e) => handleChapterSelect(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-semibold"
                       required
-                    />
-                    <input
-                      type="text"
-                      value={form.chapterName}
-                      onChange={(e) =>
-                        setForm({ ...form, chapterName: e.target.value })
-                      }
-                      placeholder="Chapter Name"
-                      className="col-span-2 px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs"
-                      required
-                    />
-                  </div>
-                )}
+                    >
+                      <option value="">-- Choose Textbook Chapter --</option>
+                      {formChapters.map((ch) => (
+                        <option key={ch.id} value={ch.id}>
+                          Chapter {ch.number}: {ch.title}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        value={form.chapterNumber}
+                        onChange={(e) =>
+                          setForm({ ...form, chapterNumber: e.target.value })
+                        }
+                        placeholder="Ch #"
+                        className="px-2.5 py-2 bg-white border border-indigo-200 rounded-xl text-xs"
+                        required
+                      />
+                      <input
+                        type="text"
+                        value={form.chapterName}
+                        onChange={(e) =>
+                          setForm({ ...form, chapterName: e.target.value })
+                        }
+                        placeholder="Chapter Name"
+                        className="col-span-2 px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs"
+                        required
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
-                {/* Optional Topic Mapping */}
+            {/* 6. Manual Topic Field (100% Manual — NO Dropdown, NO Datalist!) */}
+            {(form.linkType === 'uploaded_video' ||
+              form.linkType === 'chapter_wise') && (
                 <div>
-                  <label className="block text-[11px] font-bold text-indigo-900 mb-1">
-                    Specific Textbook Topic (Optional — for exact topic matching)
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    {form.linkType === 'uploaded_video'
+                      ? '6. Topic (Enter Manually) *'
+                      : 'Topic (Optional — Enter Manually)'}
                   </label>
                   <input
                     type="text"
-                    list="chapter-topic-suggestions"
+                    autoComplete="off"
                     value={form.topic}
-                    onChange={(e) =>
-                      setForm({ ...form, topic: e.target.value })
-                    }
-                    placeholder="e.g. Computer Systems, Vernier Callipers, Newton's Laws..."
-                    className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs"
+                    onChange={(e) => setForm({ ...form, topic: e.target.value })}
+                    placeholder="Enter lecture topic manually (e.g. Vernier Calipers Least Count)"
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    required={form.linkType === 'uploaded_video'}
                   />
-                  {chapterTopicSuggestions.length > 0 && (
-                    <datalist id="chapter-topic-suggestions">
-                      {chapterTopicSuggestions.map((tp, idx) => (
-                        <option key={`${tp}-${idx}`} value={tp} />
-                      ))}
-                    </datalist>
-                  )}
                 </div>
+              )}
 
-                <p className="text-[10px] text-indigo-700">
-                  Tip: Mapping a lecture to its exact Book, Chapter, and Topic makes it automatically recommended inside Books Viewer, Quiz Results, and AI Study Assistant.
-                </p>
+            {/* Lecture / Playlist Title (for YouTube modes) */}
+            {form.linkType !== 'uploaded_video' && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  {form.linkType === 'complete_playlist'
+                    ? 'Playlist Title *'
+                    : 'Lecture Title *'}
+                </label>
+                <input
+                  type="text"
+                  value={form.lectureTitle}
+                  onChange={(e) =>
+                    setForm({ ...form, lectureTitle: e.target.value })
+                  }
+                  placeholder={
+                    form.linkType === 'complete_playlist'
+                      ? `e.g. ${form.className} ${form.subjectName || 'Physics'} Complete Playlist`
+                      : 'e.g. Lecture 1 — Chapter Introduction'
+                  }
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                  required
+                />
               </div>
             )}
 
-            {/* Lecture / Playlist Title */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                {form.linkType === 'complete_playlist'
-                  ? 'Playlist Title *'
-                  : 'Lecture Title *'}
-              </label>
-              <input
-                type="text"
-                value={form.lectureTitle}
-                onChange={(e) =>
-                  setForm({ ...form, lectureTitle: e.target.value })
-                }
-                placeholder={
-                  form.linkType === 'complete_playlist'
-                    ? `e.g. ${form.className} ${form.subjectName || 'Physics'} Complete Playlist`
-                    : 'e.g. Lecture 1 — Chapter Introduction'
-                }
-                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                required
-              />
-            </div>
+            {/* YouTube URL (for YouTube modes) */}
+            {form.linkType !== 'uploaded_video' && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  {form.linkType === 'complete_playlist'
+                    ? 'YouTube Playlist URL *'
+                    : 'YouTube Video or Playlist URL *'}
+                </label>
+                <input
+                  type="url"
+                  value={form.youtubeUrl}
+                  onChange={(e) =>
+                    setForm({ ...form, youtubeUrl: e.target.value })
+                  }
+                  placeholder={
+                    form.linkType === 'complete_playlist'
+                      ? 'https://www.youtube.com/playlist?list=...'
+                      : 'https://www.youtube.com/watch?v=... or playlist?list=...'
+                  }
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                  required
+                />
+              </div>
+            )}
 
-            {/* YouTube URL */}
+            {/* 7. Manual Description Field */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                {form.linkType === 'complete_playlist'
-                  ? 'YouTube Playlist URL *'
-                  : 'YouTube Video or Playlist URL *'}
+                {form.linkType === 'uploaded_video'
+                  ? '7. Description (Manual)'
+                  : 'Description (Optional)'}
               </label>
-              <input
-                type="url"
-                value={form.youtubeUrl}
+              <textarea
+                rows={3}
+                value={form.description}
                 onChange={(e) =>
-                  setForm({ ...form, youtubeUrl: e.target.value })
+                  setForm({ ...form, description: e.target.value })
                 }
-                placeholder={
-                  form.linkType === 'complete_playlist'
-                    ? 'https://www.youtube.com/playlist?list=...'
-                    : 'https://www.youtube.com/watch?v=... or playlist?list=...'
-                }
-                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                required
+                placeholder="Write a clear lecture summary, key concepts covered, or exam notes for students..."
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs resize-y"
               />
             </div>
 
             <button
               type="submit"
               disabled={saving}
-              className={`w-full py-3 rounded-xl text-white text-xs font-bold transition-colors disabled:opacity-50 ${form.linkType === 'complete_playlist'
-                  ? 'bg-rose-600 hover:bg-rose-700'
-                  : 'bg-indigo-600 hover:bg-indigo-700'
+              className={`w-full py-3 rounded-xl text-white text-xs font-bold transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-2 ${form.linkType === 'uploaded_video'
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : form.linkType === 'complete_playlist'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-indigo-600 hover:bg-indigo-700'
                 }`}
             >
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               {saving
-                ? 'Saving...'
+                ? uploadProgress > 0
+                  ? `Uploading Video (${uploadProgress}%)...`
+                  : 'Saving Lecture...'
                 : form.id
-                  ? 'Update Lecture Mapping'
-                  : form.linkType === 'complete_playlist'
-                    ? 'Save Complete Subject Playlist'
-                    : 'Save Chapter-Wise Lecture'}
+                  ? 'Update Recorded Lecture'
+                  : form.linkType === 'uploaded_video'
+                    ? 'Upload Lecture'
+                    : form.linkType === 'complete_playlist'
+                      ? 'Save Complete Subject Playlist'
+                      : 'Save Chapter-Wise Lecture'}
             </button>
           </form>
         </Card>
 
-        {/* RIGHT: SAVED PLAYLISTS & CHAPTER LECTURES */}
+        {/* RIGHT: SAVED RECORDED LECTURES & UPLOADED VIDEOS */}
         <Card className="p-6 space-y-4 xl:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -713,13 +908,13 @@ export default function AdminPlaylistsManager() {
                 Saved Recorded Lectures ({filteredItems.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Click Edit on any existing lecture to reassign it to a newly uploaded textbook, chapter, or topic without creating duplicates.
+                All uploaded teacher videos and YouTube links appear immediately in the Student Dashboard &amp; AI Assistant.
               </p>
             </div>
             <button
               type="button"
               onClick={loadData}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
@@ -736,11 +931,11 @@ export default function AdminPlaylistsManager() {
                 setFilterClass(e.target.value);
                 setFilterSubject('');
               }}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
             >
               <option value="">All Classes</option>
               {classes.map((c) => (
-                <option key={c.name} value={c.name}>
+                <option key={c.id || c.name} value={c.name}>
                   {c.name}
                 </option>
               ))}
@@ -749,12 +944,12 @@ export default function AdminPlaylistsManager() {
             <select
               value={filterSubject}
               onChange={(e) => setFilterSubject(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
             >
               <option value="">All Subjects</option>
-              {filterSubjects.map((sName) => (
-                <option key={sName} value={sName}>
-                  {sName}
+              {filterSubjects.map((s) => (
+                <option key={s} value={s}>
+                  {s}
                 </option>
               ))}
             </select>
@@ -762,11 +957,12 @@ export default function AdminPlaylistsManager() {
             <select
               value={filterLinkType}
               onChange={(e) => setFilterLinkType(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
             >
               <option value="">All Types</option>
-              <option value="complete_playlist">Complete Playlists</option>
-              <option value="chapter_wise">Chapter-Wise Lectures</option>
+              <option value="uploaded_video">Uploaded Video File</option>
+              <option value="complete_playlist">Complete Playlist</option>
+              <option value="chapter_wise">Chapter-Wise YouTube</option>
             </select>
           </div>
 
@@ -776,8 +972,8 @@ export default function AdminPlaylistsManager() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by class, subject, chapter, topic, or title..."
-              className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+              placeholder="Search by class, subject, chapter, topic, description, or title..."
+              className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
             />
           </div>
 
@@ -786,47 +982,42 @@ export default function AdminPlaylistsManager() {
               Loading saved lectures...
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="py-12 text-center border border-dashed border-slate-200 rounded-2xl">
-              <YoutubeIcon className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <p className="text-xs font-bold text-slate-700">
-                No recorded lecture links found
-              </p>
+            <div className="py-12 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-2xl">
+              No recorded lectures found for the current filters.
             </div>
           ) : (
-            <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
+            <div className="space-y-3 max-h-[650px] overflow-y-auto pr-1">
               {filteredItems.map((item) => {
-                const isChapter = item.linkType === 'chapter_wise';
+                const isUploaded = item.linkType === 'uploaded_video';
+                const isComplete = item.linkType === 'complete_playlist';
+
                 return (
                   <div
                     key={item.id}
-                    className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-slate-300 transition-colors space-y-2"
+                    className="p-4 rounded-2xl border border-slate-200 bg-white hover:border-indigo-300 transition-colors space-y-2"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-1">
+                      <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge variant="primary">{item.className}</Badge>
-                          <span className="px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-700 text-[10px] font-bold">
-                            {item.subjectName}
-                          </span>
+                          <Badge variant="neutral">{item.subjectName}</Badge>
                           <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${isChapter
-                                ? 'bg-indigo-100 text-indigo-700'
-                                : 'bg-rose-100 text-rose-700'
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${isUploaded
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : isComplete
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-indigo-100 text-indigo-700'
                               }`}
                           >
-                            {isChapter
-                              ? 'Chapter-Wise Lecture'
-                              : 'Complete Subject Playlist'}
+                            {isUploaded
+                              ? 'Uploaded Video File'
+                              : isComplete
+                                ? 'Complete Subject Playlist'
+                                : 'Chapter-Wise Lecture'}
                           </span>
-                          {item.topic && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 text-[10px] font-bold">
-                              <Tag className="w-2.5 h-2.5" />
-                              {item.topic}
-                            </span>
-                          )}
                         </div>
 
-                        {isChapter && item.chapterName && (
+                        {item.chapterName && (
                           <p className="text-xs font-bold text-indigo-700">
                             {item.chapterNumber
                               ? `Chapter ${item.chapterNumber}: `
@@ -835,66 +1026,87 @@ export default function AdminPlaylistsManager() {
                           </p>
                         )}
 
-                        <h3 className="font-bold text-sm text-slate-900 leading-snug">
-                          {item.lectureTitle || item.playlistTitle}
+                        <h3 className="font-bold text-sm text-slate-900">
+                          {item.topic || item.lectureTitle || item.playlistTitle}
                         </h3>
 
+                        {item.description && (
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            {item.description}
+                          </p>
+                        )}
+
                         <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                          <BookOpen className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <BookOpen className="w-3.5 h-3.5 shrink-0" />
                           <span className="truncate">{item.bookName}</span>
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <a
-                          href={item.youtubeUrl || item.playlistUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="p-2 rounded-lg bg-white border border-slate-200 text-rose-600 hover:bg-rose-50"
-                          title="Open on YouTube"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isUploaded && item.videoUrl ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewVideoItem(item)}
+                            title="Preview Uploaded Video"
+                            className="p-2 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          >
+                            <PlayCircle className="w-4 h-4" />
+                          </button>
+                        ) : item.youtubeUrl ? (
+                          <a
+                            href={item.youtubeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Open on YouTube"
+                            className="p-2 rounded-lg border border-slate-200 text-rose-600 hover:bg-rose-50"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </a>
+                        ) : null}
+
                         <button
                           type="button"
                           onClick={() => handleEdit(item)}
-                          className="p-2 rounded-lg bg-white border border-slate-200 text-indigo-600 hover:bg-indigo-50"
-                          title="Edit / Reassign Book, Chapter & Topic"
+                          title="Edit"
+                          className="p-2 rounded-lg border border-slate-200 text-indigo-600 hover:bg-indigo-50"
                         >
-                          <Edit3 className="w-3.5 h-3.5" />
+                          <Edit3 className="w-4 h-4" />
                         </button>
+
                         {confirmDeleteId === item.id ? (
-                          <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1">
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => handleDelete(item.id)}
-                              className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold"
+                              className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold"
                             >
-                              Delete
+                              Confirm
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId('')}
-                              className="px-1 py-0.5 text-slate-600 text-[10px] font-semibold"
+                              className="px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-bold"
                             >
-                              No
+                              Cancel
                             </button>
                           </div>
                         ) : (
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(item.id)}
-                            className="p-2 rounded-lg bg-white border border-slate-200 text-rose-600 hover:bg-rose-50"
                             title="Delete"
+                            className="p-2 rounded-lg border border-slate-200 text-rose-600 hover:bg-rose-50"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         )}
                       </div>
                     </div>
 
-                    <div className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-500 truncate font-mono">
-                      {item.youtubeUrl || item.playlistUrl}
+                    <div className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-100 text-[11px] font-mono text-slate-500 truncate">
+                      {isUploaded
+                        ? item.fileName || item.videoUrl
+                        : item.youtubeUrl || item.playlistUrl}
                     </div>
                   </div>
                 );
@@ -903,6 +1115,55 @@ export default function AdminPlaylistsManager() {
           )}
         </Card>
       </div>
+
+      {/* ADMIN VIDEO PREVIEW MODAL */}
+      {previewVideoItem && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewVideoItem(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-emerald-700">
+                  {previewVideoItem.className} • {previewVideoItem.subjectName}
+                  {previewVideoItem.chapterName
+                    ? ` • Ch ${previewVideoItem.chapterNumber || ''}: ${previewVideoItem.chapterName}`
+                    : ''}
+                </p>
+                <h3 className="font-extrabold text-sm sm:text-base text-slate-900 truncate">
+                  {previewVideoItem.topic || previewVideoItem.lectureTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewVideoItem(null)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="bg-black">
+              <video
+                src={previewVideoItem.videoUrl}
+                controls
+                playsInline
+                autoPlay
+                className="w-full max-h-[65vh]"
+              />
+            </div>
+            {previewVideoItem.description && (
+              <div className="px-5 py-4 bg-slate-50 text-xs text-slate-700 leading-relaxed">
+                <span className="font-bold text-slate-900">Description: </span>
+                {previewVideoItem.description}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
