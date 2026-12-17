@@ -6,6 +6,7 @@ import {
   Video,
   Bot,
   Sparkles,
+  Flame,
   FileText,
   Target,
   ArrowRight,
@@ -25,6 +26,7 @@ const quickModules = [
   { title: 'Recorded Lectures', href: '/lectures', icon: Video, note: 'Books, chapters & videos' },
   { title: 'AI Study Assistant', href: '/assistant', icon: Bot, note: 'Ask syllabus questions' },
   { title: 'AI Quiz Generator', href: '/quiz', icon: Sparkles, note: 'Read textbook & take quiz' },
+  { title: 'Important Topics', href: '/important-topics', icon: Flame, note: 'Exam key topics & formulas' },
   { title: 'Past Paper Analysis', href: '/past-papers', icon: FileText, note: 'Upload & analyze papers' },
   { title: 'Weakness Detection', href: '/weakness', icon: Target, note: 'Review weak topics' },
 ];
@@ -186,7 +188,7 @@ export default function StudentDashboardPage() {
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
         {quickModules.map((m) => {
           const Icon = m.icon;
           return (
@@ -246,19 +248,18 @@ export default function StudentDashboardPage() {
                       </p>
                       {ch.attempts > 1 && (
                         <p
-                          className={`text-[10px] font-bold ${
-                            ch.improvement > 0
+                          className={`text-[10px] font-bold ${ch.improvement > 0
                               ? 'text-emerald-600'
                               : ch.improvement < 0
-                              ? 'text-rose-600'
-                              : 'text-slate-400'
-                          }`}
+                                ? 'text-rose-600'
+                                : 'text-slate-400'
+                            }`}
                         >
                           {ch.improvement > 0
                             ? `+${ch.improvement}% improved`
                             : ch.improvement < 0
-                            ? `${ch.improvement}%`
-                            : 'Steady'}
+                              ? `${ch.improvement}%`
+                              : 'Steady'}
                         </p>
                       )}
                     </div>

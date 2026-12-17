@@ -9,6 +9,7 @@ import {
   Video,
   Bot,
   Sparkles,
+  Flame,
   FileText,
   Target,
   User,
@@ -24,6 +25,7 @@ const navItems = [
   { name: 'Recorded Lectures', href: '/lectures', icon: Video },
   { name: 'AI Study Assistant', href: '/assistant', icon: Bot },
   { name: 'AI Quiz Generator', href: '/quiz', icon: Sparkles },
+  { name: 'Important Topics', href: '/important-topics', icon: Flame },
   { name: 'Past Paper Analysis', href: '/past-papers', icon: FileText },
   { name: 'Weakness Detection', href: '/weakness', icon: Target },
   { name: 'My Profile', href: '/profile', icon: User },
@@ -35,9 +37,8 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
 
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:translate-x-0 ${
-        mobileOpen ? 'translate-x-0' : '-translate-x-full'
-      }`}
+      className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:translate-x-0 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
     >
       <div className="h-16 px-5 border-b border-slate-100 flex items-center justify-between">
         <Link href="/" className="flex items-center gap-2.5">
@@ -76,16 +77,14 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
               key={item.href}
               href={item.href}
               onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-                isActive
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${isActive
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
+                }`}
             >
               <Icon
-                className={`w-4 h-4 ${
-                  isActive ? 'text-white' : 'text-slate-400'
-                }`}
+                className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'
+                  }`}
               />
               {item.name}
             </Link>
